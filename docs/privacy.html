@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="了解 GitHub Linker 如何处理成员映射、扩展设置和可选集成的数据，以及如何管理这些数据。"
+    />
+    <meta name="referrer" content="no-referrer" />
+    <title>隐私政策 · GitHub Linker</title>
+    <style>
+      body {
+        margin: 0;
+        background: #fff;
+        color: #222;
+        font:
+          16px / 1.75 "PingFang SC",
+          "Microsoft YaHei",
+          sans-serif;
+      }
+
+      main {
+        max-width: 48rem;
+        margin-inline: auto;
+        padding: clamp(1.5rem, 5vw, 3rem) 1.25rem 3rem;
+        overflow-wrap: anywhere;
+      }
+
+      h1,
+      h2,
+      h3 {
+        line-height: 1.4;
+      }
+
+      h1 {
+        margin: 0 0 0.5rem;
+        font-size: clamp(1.75rem, 5vw, 2.25rem);
+      }
+
+      h2 {
+        margin: 1.75rem 0 0.5rem;
+        font-size: 1.25rem;
+      }
+
+      h3 {
+        margin: 1.25rem 0 0.25rem;
+        font-size: 1rem;
+      }
+
+      p,
+      ul,
+      ol {
+        margin: 0 0 0.75rem;
+      }
+
+      ul,
+      ol {
+        padding-inline-start: 1.5rem;
+      }
+
+      li + li {
+        margin-top: 0.375rem;
+      }
+
+      a {
+        color: #1a4f9e;
+      }
+
+      @media print {
+        main {
+          max-width: none;
+          padding: 0;
+        }
+
+        h1,
+        h2,
+        h3 {
+          break-after: avoid;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>GitHub Linker 隐私政策</h1>
+        <!-- 如需公布生效日期，请在上线时填写实际日期。 -->
+      </header>
+
+      <section id="scope">
+        <h2>1. 适用范围</h2>
+        <p>
+          本政策适用于 GitHub Linker Chrome
+          扩展，说明扩展在哪些情况下读取、存储或发送信息。GitHub、GitLab、Sentry、飞书项目及你配置的工单服务各自适用其运营方的隐私政策或组织规则。
+        </p>
+      </section>
+
+      <section id="processing">
+        <h2>2. 处理的信息及用途</h2>
+
+        <h3>扩展设置</h3>
+        <p>
+          扩展保存你设置的功能开关、GitHub 组织和成员目录仓库地址、GitLab 与
+          Sentry 域名、飞书项目命名空间和编号前缀，以及 Sentry
+          工单接口地址。这些设置用于匹配适用页面和运行你启用的功能。
+        </p>
+
+        <h3>GitHub 成员识别和搜索</h3>
+        <p>
+          配置 GitHub 成员目录后，扩展在适用的 GitHub 页面使用浏览器已有的
+          GitHub 登录会话请求目录仓库，读取表格中的 GitHub
+          登录名、姓名和邮箱字段，并提取邮箱中 @
+          之前的部分。扩展在浏览器中缓存登录名与姓名、邮箱前缀的对应关系，并生成拼音用于匹配。对应信息会用于当前
+          GitHub 页面上的成员卡片和 assignee／reviewer 选择器。
+        </p>
+        <p>
+          使用选择器时，扩展会在当前页面匹配搜索词，并可能将匹配到的 GitHub
+          登录名作为搜索参数发给 GitHub。选择器也可能将原输入作为搜索词发给
+          GitHub。
+        </p>
+
+        <h3>GitHub、GitLab 与飞书项目关联</h3>
+        <p>
+          启用飞书项目关联后，扩展会在适用的 GitHub 或已配置的 GitLab
+          页面读取提交信息、Issue 标题及 PR／MR
+          标题等页面内容，从中识别工作项编号。识别到编号后，扩展可能自动将用于查询的工作项
+          ID、项目命名空间及工作项类型发送给飞书项目（project.feishu.cn），以判断类型、生成链接和显示工作项标题。查询可在用户点击链接前发起。
+        </p>
+
+        <h3>Sentry 工单关联</h3>
+        <p>
+          启用 Sentry 工单关联后，当你打开或切换到匹配配置的 Sentry Issue
+          页面，扩展会从网址提取问题 ID，并在加载工单关联区域时将该 ID
+          作为查询参数发给你配置的工单接口，以检查是否已有对应的飞书工单。
+        </p>
+        <ol>
+          <li>
+            <strong>打开创建表单。</strong> 扩展会读取当前 Sentry
+            用户信息以预填报告人，并从问题页及可用的问题 JSON
+            中读取问题标题、网址、异常信息和部分堆栈，用来预填工单。加载字段选项时，扩展会把项目标识发给配置的工单接口。
+          </li>
+          <li>
+            <strong>搜索报告人或经办人。</strong> 搜索词会发给当前 Sentry
+            实例的组织成员接口。扩展使用已有的 Sentry
+            登录会话查询，并处理返回的成员姓名、邮箱等信息以供选择。
+          </li>
+          <li>
+            <strong>提交工单。</strong> 扩展会将 Sentry 问题
+            ID、报告人邮箱、标题、描述及已填写的动态选项（如优先级）发送给配置的工单接口。描述中可能包含
+            Sentry
+            问题链接、异常信息及部分堆栈。工单服务可能将相关信息写入飞书项目。
+          </li>
+        </ol>
+      </section>
+
+      <section id="recipients">
+        <h2>3. 数据接收方</h2>
+        <p>
+          上述功能请求由浏览器发送给 GitHub、飞书项目、你使用的 Sentry
+          实例或你配置的工单接口。Chrome 同步开启时，扩展设置可能由 Chrome
+          同步到同一 Google
+          账号下的浏览器。扩展没有内置的开发者遥测或广告上报功能。
+        </p>
+        <p>
+          配置的工单接口可能由你的组织或第三方运行。接口日志、工单内容、后续转发、留存和删除规则由相应服务的运营方管理。请向运营方了解实际规则。
+        </p>
+      </section>
+
+      <section id="retention">
+        <h2>4. 存储和保留</h2>
+        <ul>
+          <li>
+            <strong>设置。</strong> 扩展使用 Chrome 的扩展同步存储保存设置。
+          </li>
+          <li>
+            <strong>GitHub 成员映射。</strong> 映射按目录地址保存在 Chrome
+            扩展本地存储中。缓存记录的有效期为 30
+            天，扩展仍可能读取过期映射并在后台尝试刷新，因此本地记录可能保留超过
+            30 天。
+          </li>
+          <li>
+            <strong>飞书工作项。</strong> 扩展可能在 Chrome
+            扩展本地存储中缓存工作项编号、类型及查询结果（例如标题），有效期为
+            30 天，过期记录在后续加载缓存时清理。
+          </li>
+          <li>
+            <strong>调试记录。</strong> 启用调试模式时，部分诊断信息会保存在
+            Chrome 扩展本地存储中，可能包括目录地址、GitHub 登录名和错误信息。
+          </li>
+        </ul>
+      </section>
+
+      <section id="choices">
+        <h2>5. 你的选择和权利</h2>
+        <ul>
+          <li>
+            在扩展选项中移除 GitHub 成员目录或关闭 GitHub
+            增强。在「更多设置」中可关闭飞书项目关联或 Sentry
+            工单关联，也可以移除配置的 GitLab
+            域名。提交设置后，刷新已打开的相关页面以应用新配置。
+          </li>
+          <li>
+            可参照项目说明清除本地缓存，也可卸载扩展来移除当前 Chrome
+            配置文件中的扩展本地存储。同步设置可在扩展选项中修改，并通过 Chrome
+            同步设置管理。<a
+              href="https://github.com/wangbax/git-project-linker#清除缓存"
+              >查看清除缓存说明</a
+            >
+          </li>
+          <li>
+            如需查询、更正或删除已发送给相关服务的数据，请联系接收该数据的服务运营方或组织管理员。与扩展有关的隐私请求可通过下方渠道联系项目维护者。
+          </li>
+        </ul>
+      </section>
+
+      <section id="contact">
+        <h2>6. 联系我们与政策更新</h2>
+        <p>
+          如对本政策有疑问，可通过 GitHub Linker
+          的项目反馈渠道联系维护者。该渠道为公开页面，请避免提交邮箱、私有仓库地址或工单内容。<a
+            href="https://github.com/wangbax/git-project-linker/issues"
+            >打开项目反馈页面</a
+          >
+        </p>
+        <p>扩展的数据处理方式发生变化时，更新后的隐私政策将在本页公布。</p>
+      </section>
+    </main>
+  </body>
+</html>
