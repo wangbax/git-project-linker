@@ -4,8 +4,13 @@
 
   const MESSAGE_TYPE = "LARK_LINKER_GITHUB_ASSIGNEE_ALIAS_MAP";
   const ALIAS_MAP_SCRIPT_ID = "lark-linker-github-assignee-alias-map";
+  const SYNC_FILTER_INPUT_EVENT = "lark-linker:sync-filter-input";
+  const PENDING_FILTER_VALUE_ATTR = "data-lark-pending-filter-value";
+  const SYNCED_FILTER_VALUE_ATTR = "data-lark-synced-filter-value";
   const ASSIGNEE_PICKER_PATH = "/_ghui/item-pickers/assignees";
   const LEGACY_ASSIGNEE_MENU_PARTIAL = "issues/sidebar/assignees_menu_content";
+  const LEGACY_LIST_ASSIGNEE_MENU_PARTIAL = "issues/filters/assigns_content";
+  const LEGACY_AUTHOR_MENU_PARTIAL = "issues/filters/authors_content";
   const LEGACY_REVIEWERS_PATH_SUFFIX = "/review-requests";
   const ASSIGNEE_QUERY_PARAMS = ["query", "q", "filter", "text"];
   let aliasEntries = [];
@@ -91,6 +96,19 @@
     return String(value || "").trim().replace(/^@/, "");
   }
 
+  function recordLastRewrittenAssigneeLogin(query, resolvedLogin) {
+    try {
+      const script = document.getElementById(ALIAS_MAP_SCRIPT_ID);
+      if (!script) return;
+
+      script.setAttribute("data-last-rewritten-query", String(query || ""));
+      script.setAttribute("data-last-rewritten-login", String(resolvedLogin || ""));
+      script.setAttribute("data-last-rewritten-at", String(Date.now()));
+    } catch (error) {
+      // Best-effort metadata for content script coordination.
+    }
+  }
+
   function rewriteAssigneeQueryParam(url, paramName) {
     if (!url.searchParams.has(paramName)) return false;
 
@@ -101,14 +119,19 @@
     }
 
     url.searchParams.set(paramName, resolvedQuery);
+    recordLastRewrittenAssigneeLogin(query, resolvedQuery);
     return true;
   }
 
   function isLegacyAssigneeMenuUrl(url) {
-    const partial = url.searchParams.get("partial") || "";
+    const partial = (url.searchParams.get("partial") || "").toLowerCase();
     return (
       url.pathname.endsWith("/show_partial") &&
-      partial.toLowerCase() === LEGACY_ASSIGNEE_MENU_PARTIAL
+      (
+        partial === LEGACY_ASSIGNEE_MENU_PARTIAL ||
+        partial === LEGACY_LIST_ASSIGNEE_MENU_PARTIAL ||
+        partial === LEGACY_AUTHOR_MENU_PARTIAL
+      )
     );
   }
 
@@ -150,13 +173,13 @@
 
     window.fetch = function patchedFetch(input, init) {
       try {
-        if (input instanceof Request) {
+        if (typeof Request !== "undefined" && input instanceof Request) {
           const nextUrl = rewriteAssigneePickerUrl(input.url);
           if (nextUrl !== input.url) {
             return originalFetch.call(this, new Request(nextUrl, input), init);
           }
         } else {
-          const rawUrl = input instanceof URL ? input.toString() : input;
+          const rawUrl = typeof URL !== "undefined" && input instanceof URL ? input.toString() : input;
           const nextUrl = rewriteAssigneePickerUrl(rawUrl);
           if (nextUrl !== rawUrl) {
             return originalFetch.call(this, nextUrl, init);
@@ -179,6 +202,49 @@
       return originalOpen.call(this, method, rewriteAssigneePickerUrl(url), ...rest);
     };
   }
+
+  function syncReactFilterInputValue(input, nextValue) {
+    if (!(input instanceof HTMLInputElement)) return false;
+
+    const previousValue = input.value;
+    const prototypeSetter = Object.getOwnPropertyDescriptor(
+      window.HTMLInputElement.prototype,
+      "value"
+    )?.set;
+    if (prototypeSetter) {
+      prototypeSetter.call(input, nextValue);
+    } else {
+      input.value = nextValue;
+    }
+
+    if (input._valueTracker?.setValue) {
+      input._valueTracker.setValue(previousValue);
+    }
+
+    try {
+      input.dispatchEvent(new InputEvent("input", {
+        bubbles: true,
+        cancelable: false,
+        composed: true,
+        data: nextValue,
+        inputType: "insertText",
+      }));
+    } catch (error) {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    return true;
+  }
+
+  window.addEventListener(SYNC_FILTER_INPUT_EVENT, event => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    if (!target.hasAttribute(PENDING_FILTER_VALUE_ATTR)) return;
+
+    const nextValue = target.getAttribute(PENDING_FILTER_VALUE_ATTR) || "";
+    if (syncReactFilterInputValue(target, nextValue)) {
+      target.setAttribute(SYNCED_FILTER_VALUE_ATTR, "1");
+    }
+  }, true);
 
   window.addEventListener("message", event => {
     if (event.source !== window || event.data?.type !== MESSAGE_TYPE) return;
