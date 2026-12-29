@@ -760,7 +760,7 @@ async function main() {
     }
 
     return node.matches(
-      '.github-lark-id, .lark-project-link, .github-user-real-name, .github-assignee-alias, .lark-popover'
+      '.github-lark-id, .lark-project-link, .github-user-real-name, .github-assignee-alias, .github-assignee-alias-list, .github-assignee-alias-result, .github-assignee-legacy-search-tokens, .lark-popover'
     );
   }
 
@@ -791,6 +791,7 @@ async function main() {
       '[role="tooltip"]',
       '.js-hovercard-content',
       'details-menu',
+      '[data-testid="filtered-action-list"]',
       'clipboard-copy'
     ].join(', ');
 

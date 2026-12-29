@@ -45,7 +45,9 @@ export function createGitHubHandler(context) {
   let githubAssigneePickerScanTimer = null;
   const githubAssigneeFilterInputs = new WeakSet();
   const githubAssigneeAliasPickerEvents = new WeakSet();
-  const githubAssigneeAliasPrefetchState = new WeakMap();
+  const githubAssigneePendingActivation = new WeakMap();
+  const githubAssigneeProgrammaticInputValues = new WeakMap();
+  let githubAssigneeActivationSeq = 0;
   const githubLegacyUserPickerMenus = new WeakSet();
   const githubLegacyUserPickerItemCache = new WeakMap();
   const githubLegacyUserPickerFilterTimers = new WeakMap();
@@ -66,19 +68,42 @@ export function createGitHubHandler(context) {
   const GITHUB_USER_ALIAS_REQUEST_TIMEOUT = 10000;
   const GITHUB_USER_ALIAS_REFRESH_INTERVAL = 5 * 60 * 1000;
   const GITHUB_USER_ALIAS_RETRY_DELAYS = [1000, 5000, 30000];
+  const GITHUB_ASSIGNEE_NATIVE_ITEM_WAIT_TIMEOUT = 10000;
   const GITHUB_USER_HOVERCARD_SELECTOR = ".Popover-message, .js-hovercard-content";
   const GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR = 'input[aria-label="Filter assignees"], input[placeholder="Filter assignees"]';
+  const GITHUB_AUTHOR_FILTER_INPUT_SELECTOR = [
+    'input[aria-label="Filter authors"]',
+    'input[placeholder="Filter authors"]',
+    'input[aria-label="Filter author"]',
+    'input[placeholder="Filter author"]',
+  ].join(', ');
+  const GITHUB_USER_FILTER_INPUT_SELECTOR = [
+    GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR,
+    GITHUB_AUTHOR_FILTER_INPUT_SELECTOR,
+  ].join(', ');
+  const GITHUB_ASSIGNEE_TRIGGER_SELECTOR = [
+    'button[aria-label*="assignee" i]',
+    'summary[aria-label*="assignee" i]',
+    'button[aria-label*="author" i]',
+    'summary[aria-label*="author" i]',
+    '[data-testid="sidebar-assignees-section"] button',
+    'details#assignees-select-menu > summary',
+    'details#author-select-menu > summary',
+  ].join(', ');
   const GITHUB_LEGACY_ASSIGNEE_FILTER_INPUT_SELECTOR = [
     'details-menu input#assignee-filter-field',
+    'details-menu input#author-filter-field',
     'details-menu input#review-filter-field',
     'details-menu input.js-filterable-field',
     'details-menu input[type="text"][aria-label="Find a user"]',
+    'details-menu input[type="text"][aria-label="Filter users"]',
     'details-menu input[type="text"][aria-label="Type or choose a user"]'
   ].join(', ');
-  const GITHUB_ASSIGNEE_REPLACE_ACTORS_QUERY_ID = "5b6e41ee455f3851175cbb618af2aa29";
-  const GITHUB_ASSIGNEE_REPLACE_ACTORS_QUERY_NAME = "replaceActorsForAssignableRelayMutation";
   const GITHUB_ASSIGNEE_ALIAS_MAP_MESSAGE_TYPE = "LARK_LINKER_GITHUB_ASSIGNEE_ALIAS_MAP";
   const GITHUB_ASSIGNEE_ALIAS_MAP_SCRIPT_ID = "lark-linker-github-assignee-alias-map";
+  const GITHUB_ASSIGNEE_SYNC_FILTER_INPUT_EVENT = "lark-linker:sync-filter-input";
+  const GITHUB_ASSIGNEE_PENDING_FILTER_VALUE_ATTR = "data-lark-pending-filter-value";
+  const GITHUB_ASSIGNEE_SYNCED_FILTER_VALUE_ATTR = "data-lark-synced-filter-value";
   const GITHUB_LEGACY_ALIAS_MATCH_ATTRIBUTE = "data-lark-legacy-user-picker-alias-match";
   const GITHUB_LEGACY_ALIAS_HIDDEN_ATTRIBUTE = "data-lark-legacy-user-picker-alias-hidden";
   const GITHUB_LEGACY_ASSIGNEE_FALLBACK_ATTRIBUTE = "data-lark-legacy-assignee-fallback";
@@ -1168,12 +1193,33 @@ export function createGitHubHandler(context) {
     return (userInfo.name || userInfo.emailPrefix || "").trim();
   }
 
+  function isValidGitHubAliasSearchQuery(normalizedQuery) {
+    if (!normalizedQuery) return false;
+
+    return normalizedQuery.length >= 2 || /[\u3400-\u9fff]/.test(normalizedQuery);
+  }
+
+  function getGitHubAliasMatchRank(candidates, normalizedQuery) {
+    if (candidates.some(candidate => candidate === normalizedQuery)) {
+      return 0;
+    }
+    if (candidates.some(candidate => candidate.startsWith(normalizedQuery))) {
+      return 1;
+    }
+    if (candidates.some(candidate => candidate.includes(normalizedQuery))) {
+      return 2;
+    }
+    return -1;
+  }
+
   function findGitHubAssigneeAliasMatches(query) {
     const normalizedQuery = normalizeGitHubAliasSearchText(query);
-    if (!normalizedQuery || normalizedQuery.length < 2) return [];
+    if (!isValidGitHubAliasSearchQuery(normalizedQuery)) return [];
 
     const matches = [];
+    let index = 0;
     githubUserAliasState.map.forEach((userInfo, login) => {
+      const order = index++;
       const candidates = getGitHubAssigneeAliasCandidateTexts(login, userInfo, false);
 
       const normalizedLogin = normalizeGitHubAliasSearchText(login);
@@ -1181,10 +1227,13 @@ export function createGitHubHandler(context) {
         return;
       }
 
-      if (candidates.some(candidate => candidate.includes(normalizedQuery))) {
-        matches.push({ login, userInfo });
+      const rank = getGitHubAliasMatchRank(candidates, normalizedQuery);
+      if (rank >= 0) {
+        matches.push({ login, userInfo, rank, order });
       }
     });
+
+    matches.sort((a, b) => (a.rank - b.rank) || (a.order - b.order));
 
     const seenLogins = new Set();
     return matches
@@ -1195,7 +1244,8 @@ export function createGitHubHandler(context) {
         seenLogins.add(normalizedLogin);
         return true;
       })
-      .slice(0, 5);
+      .slice(0, 8)
+      .map(({ login, userInfo }) => ({ login, userInfo }));
   }
 
   function safeParseJSON(text) {
@@ -1891,9 +1941,19 @@ export function createGitHubHandler(context) {
 
   function isGitHubAssigneeFilterInput(element) {
     return Boolean(
-      element?.matches?.(GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR) ||
+      element?.matches?.(GITHUB_USER_FILTER_INPUT_SELECTOR) ||
       isGitHubLegacyAssigneeFilterInput(element)
     );
+  }
+
+  function isGitHubAuthorPicker(picker) {
+    return Boolean(picker?.querySelector?.(GITHUB_AUTHOR_FILTER_INPUT_SELECTOR));
+  }
+
+  function isGitHubMultiSelectUserPicker(picker) {
+    if (isGitHubAuthorPicker(picker)) return false;
+    const nativeRoot = getGitHubAssigneePickerRoot(picker);
+    return nativeRoot?.getAttribute("aria-multiselectable") !== "false";
   }
 
   function getGitHubLegacyAssigneeMenu(element) {
@@ -1923,11 +1983,21 @@ export function createGitHubHandler(context) {
       return "reviewer";
     }
 
+    const hasAuthorEvidence =
+      title.includes("filter by author") ||
+      title.includes("author") ||
+      filterSources.some(source => source.includes("authors_content") || source.includes("/authors")) ||
+      inputIds.some(id => id.includes("author-filter"));
+
+    if (hasAuthorEvidence) {
+      return "author";
+    }
+
     const hasAssigneeEvidence =
       title.includes("assign up to") ||
       title.includes("assignee") ||
       title.includes("assignees") ||
-      filterSources.some(source => source.includes("assignees_menu_content") || source.includes("/assignees")) ||
+      filterSources.some(source => source.includes("assignees_menu_content") || source.includes("assigns_content") || source.includes("/assignees")) ||
       inputIds.some(id => id.includes("assignee-filter")) ||
       inputNames.some(name => name.includes("user_assignee_ids") || name.includes("assignee"));
 
@@ -1940,6 +2010,15 @@ export function createGitHubHandler(context) {
 
   function isGitHubLegacyReviewerMenu(menu) {
     return getGitHubLegacyUserPickerMenuType(menu) === "reviewer";
+  }
+
+  function isGitHubLegacyAuthorMenu(menu) {
+    return getGitHubLegacyUserPickerMenuType(menu) === "author";
+  }
+
+  function isGitHubLegacyLocalFilterMenu(menu) {
+    const menuType = getGitHubLegacyUserPickerMenuType(menu);
+    return menuType === "reviewer" || menuType === "author";
   }
 
   function isGitHubLegacyIssueAssigneeMenu(menu) {
@@ -1961,7 +2040,7 @@ export function createGitHubHandler(context) {
       inputs.add(root);
     }
 
-    root.querySelectorAll?.(GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR).forEach(input => {
+    root.querySelectorAll?.(GITHUB_USER_FILTER_INPUT_SELECTOR).forEach(input => {
       inputs.add(input);
     });
     root.querySelectorAll?.(GITHUB_LEGACY_ASSIGNEE_FILTER_INPUT_SELECTOR).forEach(input => {
@@ -1975,7 +2054,7 @@ export function createGitHubHandler(context) {
 
   function isInsideGitHubAssigneePicker(element) {
     const picker = element.closest?.('[data-testid="filtered-action-list"]');
-    return Boolean(picker?.querySelector?.(GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR));
+    return Boolean(picker?.querySelector?.(GITHUB_USER_FILTER_INPUT_SELECTOR));
   }
 
   function collectGitHubAssigneePickerItems(root = document.body) {
@@ -2003,18 +2082,23 @@ export function createGitHubHandler(context) {
   function collectGitHubLegacyAssigneeItems(root = document.body) {
     if (!root || root.nodeType !== Node.ELEMENT_NODE) return [];
 
+    const legacyItemSelector = ".select-menu-item[role='menuitemcheckbox'], .select-menu-item[role='menuitemradio']";
     const itemSet = new Set();
-    if (root.matches?.(".select-menu-item[role='menuitemcheckbox']")) {
+    if (root.matches?.(legacyItemSelector)) {
       itemSet.add(root);
     }
 
-    root.querySelectorAll?.(".select-menu-item[role='menuitemcheckbox']").forEach(item => {
+    root.querySelectorAll?.(legacyItemSelector).forEach(item => {
       itemSet.add(item);
     });
 
     return Array.from(itemSet).filter(item => {
       const menu = getGitHubLegacyAssigneeMenu(item);
-      return Boolean(menu && !item.closest("template"));
+      if (!menu || item.closest("template")) return false;
+      if (item.getAttribute("role") === "menuitemradio" && !isGitHubLegacyAuthorMenu(menu)) {
+        return false;
+      }
+      return true;
     });
   }
 
@@ -2076,11 +2160,27 @@ export function createGitHubHandler(context) {
   }
 
   function getGitHubLegacyAssigneeItemLogin(item) {
-    return getGitHubLegacyAssigneeElementText(item?.querySelector?.(".js-username")).replace(/^@/, "");
+    const usernameNode = item?.querySelector?.(".js-username") ||
+      item?.querySelector?.(".select-menu-item-heading strong");
+    if (usernameNode) {
+      return getGitHubLegacyAssigneeElementText(usernameNode).replace(/^@/, "");
+    }
+
+    const heading = item?.querySelector?.(".select-menu-item-heading");
+    if (!heading) return "";
+
+    const firstText = Array.from(heading.childNodes)
+      .filter(node => node.nodeType === Node.TEXT_NODE)
+      .map(node => node.textContent || "")
+      .join("")
+      .trim();
+    return firstText.replace(/^@/, "");
   }
 
   function getGitHubLegacyAssigneeItemDescription(item) {
-    return getGitHubLegacyAssigneeElementText(item?.querySelector?.(".js-description"));
+    return getGitHubLegacyAssigneeElementText(
+      item?.querySelector?.(".js-description, .select-menu-item-heading .description")
+    );
   }
 
   function getGitHubLegacyUserPickerFilterContainer(input) {
@@ -2108,7 +2208,7 @@ export function createGitHubHandler(context) {
 
   function cacheGitHubLegacyUserPickerItem(item) {
     const menu = getGitHubLegacyAssigneeMenu(item);
-    if (!isGitHubLegacyReviewerMenu(menu)) return;
+    if (!isGitHubLegacyLocalFilterMenu(menu)) return;
 
     const login = getGitHubLegacyAssigneeItemLogin(item);
     const normalizedLogin = normalizeGitHubAliasSearchText(login);
@@ -2318,7 +2418,7 @@ export function createGitHubHandler(context) {
   function getGitHubLegacyAssigneeFallbackLogins(input) {
     const query = input?.value || "";
     const normalizedQuery = normalizeGitHubAliasSearchText(query);
-    if (!normalizedQuery || normalizedQuery.length < 2) return [];
+    if (!isValidGitHubAliasSearchQuery(normalizedQuery)) return [];
 
     const logins = [];
     const seenLogins = new Set();
@@ -3000,30 +3100,50 @@ export function createGitHubHandler(context) {
   }
 
   function getGitHubAssigneePickerRoot(picker) {
-    return picker?.querySelector?.('[data-testid="item-picker-root"], [data-component="ActionList"][role="listbox"]') || null;
+    return picker?.querySelector?.(
+      '[data-testid="item-picker-root"]:not(.github-assignee-alias-list), [data-component="ActionList"][role="listbox"]:not(.github-assignee-alias-list)'
+    ) || null;
   }
 
   function getGitHubAssigneePickerContainer(picker) {
-    return picker?.querySelector?.('[class*="FilteredActionList-Container"]') || null;
+    return (
+      picker?.querySelector?.('[class*="FilteredActionList-Container"], [class*="FilteredActionList-module__Container"]') ||
+      getGitHubAssigneePickerRoot(picker)?.parentElement ||
+      null
+    );
   }
 
   function getOrCreateGitHubAssigneeAliasListRoot(picker) {
+    if (!picker) return null;
+
     const nativeRoot = getGitHubAssigneePickerRoot(picker);
-    if (nativeRoot) return nativeRoot;
+    const host = nativeRoot?.parentElement || getGitHubAssigneePickerContainer(picker);
+    if (!host) return null;
 
-    const container = getGitHubAssigneePickerContainer(picker);
-    if (!container) return null;
+    let listRoot = picker.querySelector(".github-assignee-alias-list");
+    if (!listRoot) {
+      listRoot = document.createElement("ul");
+      listRoot.setAttribute("role", "listbox");
+      listRoot.setAttribute("data-component", "ActionList");
+      listRoot.setAttribute("aria-label", "User results");
+    }
+    listRoot.setAttribute("aria-multiselectable", isGitHubMultiSelectUserPicker(picker) ? "true" : "false");
 
-    const existingRoot = container.querySelector(".github-assignee-alias-list");
-    if (existingRoot) return existingRoot;
+    const nativeClassName = (nativeRoot?.className || "").trim();
+    const nextClassName = nativeClassName
+      ? `github-assignee-alias-list ${nativeClassName}`
+      : "github-assignee-alias-list prc-ActionList-ActionList-rPFF2 prc-FilteredActionList-ActionList-3-Bxb";
+    if (listRoot.className !== nextClassName) {
+      listRoot.className = nextClassName;
+    }
 
-    const listRoot = document.createElement("ul");
-    listRoot.className = "github-assignee-alias-list prc-ActionList-ActionList-rPFF2 prc-FilteredActionList-ActionList-3-Bxb";
-    listRoot.setAttribute("role", "listbox");
-    listRoot.setAttribute("data-component", "ActionList");
-    listRoot.setAttribute("aria-label", "User results");
-    listRoot.setAttribute("aria-multiselectable", "true");
-    container.insertBefore(listRoot, container.firstChild);
+    const anchor = nativeRoot && nativeRoot.parentElement === host
+      ? nativeRoot
+      : host.firstElementChild;
+    if (listRoot.parentElement !== host || (anchor && listRoot !== anchor && listRoot.nextSibling !== anchor)) {
+      host.insertBefore(listRoot, anchor);
+    }
+
     return listRoot;
   }
 
@@ -3064,6 +3184,8 @@ export function createGitHubHandler(context) {
       const text = child.textContent || "";
       if (
         text.includes("No assignees were found") ||
+        text.includes("No authors were found") ||
+        text.includes("No users were found") ||
         text.includes("Try searching for a different name for results")
       ) {
         child.setAttribute("data-lark-assignee-empty-hidden", "true");
@@ -3072,11 +3194,42 @@ export function createGitHubHandler(context) {
     });
   }
 
+  function parseGitHubSyntheticFilterByUserLogin(item) {
+    if (!item) return "";
+
+    const rawLabel = getGitHubAssigneeItemLogin(item);
+    const prefixMatch = rawLabel.match(/^(?:author|assignee|review-requested|reviewed-by):(.+)$/i);
+    if (!prefixMatch) return "";
+
+    const description = getGitHubAssigneeItemDescription(item).toLowerCase();
+    if (description && description !== "filter by user") return "";
+
+    return prefixMatch[1].trim().replace(/^@/, "");
+  }
+
+  function isGitHubSyntheticFilterByUserOption(item) {
+    if (Boolean(parseGitHubSyntheticFilterByUserLogin(item))) {
+      return true;
+    }
+
+    return getGitHubAssigneeItemDescription(item).toLowerCase() === "filter by user";
+  }
+
+  function findSyntheticGitHubFilterByUserItemByLogin(picker, login) {
+    const normalizedLogin = normalizeGitHubAliasSearchText(login);
+    if (!normalizedLogin) return null;
+
+    return collectGitHubAssigneePickerItems(picker).find(item => {
+      return normalizeGitHubAliasSearchText(parseGitHubSyntheticFilterByUserLogin(item)) === normalizedLogin;
+    }) || null;
+  }
+
   function findNativeGitHubAssigneeItemByLogin(picker, login) {
     const normalizedLogin = normalizeGitHubAliasSearchText(login);
     if (!normalizedLogin) return null;
 
     return collectGitHubAssigneePickerItems(picker).find(item => {
+      if (isGitHubSyntheticFilterByUserOption(item)) return false;
       return normalizeGitHubAliasSearchText(getGitHubAssigneeItemLogin(item)) === normalizedLogin;
     }) || null;
   }
@@ -3129,15 +3282,159 @@ export function createGitHubHandler(context) {
     return state;
   }
 
+  function getGitHubUrlQueryAssigneeLogins() {
+    try {
+      const searchQuery = new URLSearchParams(window.location.search).get("q") || "";
+      if (!searchQuery) return [];
+
+      return Array.from(searchQuery.matchAll(/(?:^|\s)assignee:([^\s]+)/gi))
+        .flatMap(match => String(match[1] || "").split(","))
+        .map(token => normalizeGitHubAliasSearchText(token.replace(/^["']|["']$/g, "")))
+        .filter(Boolean);
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function getGitHubUrlQueryAuthorLogins() {
+    const logins = [];
+    try {
+      const searchQuery = new URLSearchParams(window.location.search).get("q") || "";
+      if (searchQuery) {
+        Array.from(searchQuery.matchAll(/(?:^|\s)author:([^\s]+)/gi)).forEach(match => {
+          String(match[1] || "").split(",").forEach(token => {
+            const normalized = normalizeGitHubAliasSearchText(token.replace(/^["']|["']$/g, ""));
+            if (normalized) {
+              logins.push(normalized);
+            }
+          });
+        });
+      }
+
+      const pathSegments = window.location.pathname.split("/").filter(Boolean);
+      if (pathSegments.length === 4 && pathSegments[2] === "pulls") {
+        const normalizedPathAuthor = normalizeGitHubAliasSearchText(decodeURIComponent(pathSegments[3] || ""));
+        if (normalizedPathAuthor) {
+          logins.push(normalizedPathAuthor);
+        }
+      }
+    } catch (error) {
+      return logins;
+    }
+
+    return logins;
+  }
+
+  function getGitHubSidebarAssigneeLogins() {
+    const sections = new Set();
+    const issueSection = document.querySelector('[data-testid="sidebar-assignees-section"]');
+    if (issueSection) {
+      sections.add(issueSection);
+    }
+    document.querySelectorAll('button[aria-label="Manage assignees"], button[aria-label="Edit Assignees"]').forEach(button => {
+      const container = button.closest('section, [class*="SidebarSection"], [data-testid*="assignees" i]') || button.parentElement?.parentElement;
+      if (container) {
+        sections.add(container);
+      }
+    });
+    if (sections.size === 0) return [];
+
+    const logins = [];
+    sections.forEach(section => {
+      Array.from(section.querySelectorAll('a[href^="https://github.com/"], a[href^="/"]')).forEach(link => {
+        try {
+          const url = new URL(link.getAttribute("href") || "", window.location.origin);
+          if (url.hostname !== "github.com") return;
+          const parts = url.pathname.split("/").filter(Boolean);
+          if (parts.length !== 1) return;
+          const normalized = normalizeGitHubAliasSearchText(parts[0]);
+          if (normalized) {
+            logins.push(normalized);
+          }
+        } catch (error) {
+          // ignore malformed href
+        }
+      });
+    });
+
+    return logins;
+  }
+
   function isGitHubAssigneeAliasSelected(picker, login) {
     const normalizedLogin = normalizeGitHubAliasSearchText(login);
+    if (!normalizedLogin) return false;
+
     const nativeItem = findNativeGitHubAssigneeItemByLogin(picker, login);
     if (nativeItem) {
-      return nativeItem.getAttribute("aria-selected") === "true";
+      return nativeItem.getAttribute("aria-selected") === "true" || nativeItem.getAttribute("aria-checked") === "true";
+    }
+
+    if (isGitHubAuthorPicker(picker)) {
+      return getGitHubUrlQueryAuthorLogins().includes(normalizedLogin);
     }
 
     const state = getGitHubAssigneeAliasSelectionState(picker);
-    return Boolean(normalizedLogin && state?.selectedActors.has(normalizedLogin));
+    if (state?.selectedActors.has(normalizedLogin)) {
+      return true;
+    }
+
+    if (getGitHubSidebarAssigneeLogins().includes(normalizedLogin)) {
+      return true;
+    }
+
+    return getGitHubUrlQueryAssigneeLogins().includes(normalizedLogin);
+  }
+
+  function createGitHubSingleSelectCheckmarkSvg() {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    svg.setAttribute("class", "octicon octicon-check prc-ActionList-SingleSelectCheckmark-zMd8d");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("fill", "currentColor");
+    svg.style.display = "inline-block";
+    svg.style.overflow = "visible";
+    svg.style.verticalAlign = "text-bottom";
+
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute(
+      "d",
+      "M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function syncGitHubAliasItemSelectionVisual(item, picker, isSelected) {
+    const selection = item?.querySelector?.('[data-component="ActionList.Selection"]');
+    if (!selection) return;
+
+    if (isGitHubMultiSelectUserPicker(picker)) {
+      if (!selection.querySelector(".prc-ActionList-MultiSelectCheckbox-2OqxZ")) {
+        selection.replaceChildren();
+        const checkbox = document.createElement("div");
+        checkbox.className = "prc-ActionList-MultiSelectCheckbox-2OqxZ";
+        selection.appendChild(checkbox);
+      }
+      return;
+    }
+
+    const existingCheckmark = selection.querySelector(".prc-ActionList-SingleSelectCheckmark-zMd8d");
+    const existingCheckbox = selection.querySelector(".prc-ActionList-MultiSelectCheckbox-2OqxZ");
+    if (existingCheckbox) {
+      existingCheckbox.remove();
+    }
+
+    if (isSelected) {
+      if (!existingCheckmark) {
+        selection.replaceChildren(createGitHubSingleSelectCheckmarkSvg());
+      }
+    } else if (selection.childNodes.length > 0) {
+      selection.replaceChildren();
+    }
   }
 
   function syncGitHubAssigneeAliasResultSelection(picker) {
@@ -3145,94 +3442,13 @@ export function createGitHubHandler(context) {
 
     picker.querySelectorAll?.(".github-assignee-alias-result").forEach(item => {
       const login = item.getAttribute("data-lark-assignee-login") || "";
-      item.setAttribute("aria-selected", isGitHubAssigneeAliasSelected(picker, login) ? "true" : "false");
+      const isSelected = isGitHubAssigneeAliasSelected(picker, login);
+      const nextSelected = isSelected ? "true" : "false";
+      if (item.getAttribute("aria-selected") !== nextSelected) {
+        item.setAttribute("aria-selected", nextSelected);
+      }
+      syncGitHubAliasItemSelectionVisual(item, picker, isSelected);
     });
-  }
-
-  function getGitHubAssigneeSelectionActor(login, actor = null) {
-    const cachedActor = getCachedGitHubAssigneeActor(login);
-    if (cachedActor?.id) return cachedActor;
-
-    return normalizeGitHubAssigneeActor(actor || { login }, login);
-  }
-
-  function setGitHubAssigneeSelectedActor(picker, actor) {
-    const state = getGitHubAssigneeAliasSelectionState(picker);
-    const normalizedLogin = normalizeGitHubAliasSearchText(actor?.login);
-    if (!state || !normalizedLogin || !state.selectedActors.has(normalizedLogin)) return false;
-
-    const cachedActor = actor?.id ? cacheGitHubAssigneeActor(actor) : actor;
-    state.selectedActors.set(normalizedLogin, cachedActor);
-    return true;
-  }
-
-  function toggleGitHubAssigneeAliasSelection(picker, login, actor = null) {
-    const selectionActor = getGitHubAssigneeSelectionActor(login, actor);
-    if (!selectionActor?.login) return { selected: false, actor: null };
-
-    const state = getGitHubAssigneeAliasSelectionState(picker);
-    const normalizedLogin = normalizeGitHubAliasSearchText(selectionActor.login);
-    if (!state || !normalizedLogin) return { selected: false, actor: null };
-
-    if (state.selectedActors.has(normalizedLogin)) {
-      state.selectedActors.delete(normalizedLogin);
-      state.resolvingActors.delete(normalizedLogin);
-      state.dirty = true;
-      syncGitHubAssigneeAliasResultSelection(picker);
-      return { selected: false, actor: selectionActor };
-    } else {
-      const cachedActor = selectionActor.id ? cacheGitHubAssigneeActor(selectionActor) : selectionActor;
-      state.selectedActors.set(normalizedLogin, cachedActor);
-    }
-
-    state.dirty = true;
-    syncGitHubAssigneeAliasResultSelection(picker);
-    return { selected: true, actor: selectionActor };
-  }
-
-  function resolveGitHubAssigneeSelectedActor(picker, login, item = null) {
-    const normalizedLogin = normalizeGitHubAliasSearchText(login);
-    const state = getGitHubAssigneeAliasSelectionState(picker);
-    if (!state || !normalizedLogin || state.resolvingActors.has(normalizedLogin)) {
-      return state?.resolvingActors.get(normalizedLogin) || Promise.resolve(null);
-    }
-
-    const promise = fetchGitHubAssigneeActor(login, picker)
-      .then(actor => {
-        if (actor?.id) {
-          setGitHubAssigneeSelectedActor(picker, actor);
-          item?.setAttribute?.("data-lark-assignee-actor-id", actor.id);
-          item?.removeAttribute?.("data-lark-assignee-error");
-          item?.removeAttribute?.("title");
-          return actor;
-        }
-
-        item?.setAttribute?.("data-lark-assignee-error", "true");
-        item?.setAttribute?.("title", "未能取得 GitHub 用户 ID，关闭时可能无法保存");
-        return null;
-      })
-      .catch(error => {
-        item?.setAttribute?.("data-lark-assignee-error", "true");
-        item?.setAttribute?.("title", "未能取得 GitHub 用户 ID，关闭时可能无法保存");
-        console.warn("[GitHub Handler] 解析 assignee actor id 失败:", login, error);
-        return null;
-      })
-      .finally(() => {
-        item?.removeAttribute?.("aria-busy");
-        state.resolvingActors.delete(normalizedLogin);
-      });
-
-    state.resolvingActors.set(normalizedLogin, promise);
-    item?.setAttribute?.("aria-busy", "true");
-    return promise;
-  }
-
-  function createGitHubClientMutationId() {
-    if (window.crypto?.randomUUID) {
-      return window.crypto.randomUUID();
-    }
-
-    return `lark-linker-${Date.now()}-${Math.random().toString(16).slice(2)}`;
   }
 
   function getGitHubGraphQLHeaders() {
@@ -3256,211 +3472,116 @@ export function createGitHubHandler(context) {
     return headers;
   }
 
-  async function saveGitHubAssigneeActors(issueId, actorIds) {
-    const body = JSON.stringify({
-      persistedQueryName: GITHUB_ASSIGNEE_REPLACE_ACTORS_QUERY_NAME,
-      query: GITHUB_ASSIGNEE_REPLACE_ACTORS_QUERY_ID,
-      variables: {
-        input: {
-          assignableId: issueId,
-          actorIds,
-          clientMutationId: createGitHubClientMutationId(),
-        },
-      },
-    });
+  function setGitHubFilterInputValue(input, nextValue) {
+    if (!input) return false;
 
-    const response = await fetch("/_graphql", {
-      method: "POST",
-      credentials: "include",
-      headers: getGitHubGraphQLHeaders(),
-      body,
-    });
-    updateGitHubFetchNonce(response);
-
-    const responseData = await response.json().catch(() => null);
-    if (!response.ok || responseData?.errors?.length) {
-      throw new Error(responseData?.errors?.[0]?.message || `GitHub assignee save failed: ${response.status}`);
+    if (document.activeElement !== input) {
+      try {
+        input.focus({ preventScroll: true });
+      } catch (error) {
+        input.focus?.();
+      }
     }
 
-    return responseData;
-  }
+    githubAssigneeProgrammaticInputValues.set(input, nextValue);
+    input.setAttribute(GITHUB_ASSIGNEE_PENDING_FILTER_VALUE_ATTR, nextValue);
+    input.removeAttribute(GITHUB_ASSIGNEE_SYNCED_FILTER_VALUE_ATTR);
 
-  function renderGitHubAssigneeSidebarActors(actors) {
-    const section = document.querySelector('[data-testid="sidebar-assignees-section"]');
-    if (!section) return;
-
-    const emptyText = Array.from(section.querySelectorAll("span"))
-      .find(span => (span.textContent || "").trim() === "No one assigned");
-    if (emptyText) {
-      emptyText.style.display = actors.length > 0 ? "none" : "";
+    try {
+      input.dispatchEvent(new Event(GITHUB_ASSIGNEE_SYNC_FILTER_INPUT_EVENT, {
+        bubbles: true,
+      }));
+    } catch (error) {
+      // Fall back to direct value assignment below.
     }
 
-    let list = section.querySelector('ul[data-component="ActionList"]');
-    if (!list) {
-      const container =
-        section.querySelector('[class*="hiddenChildrenContainer"]') ||
-        section.querySelector('[class*="childrenContainer"]') ||
-        section;
-      list = document.createElement("ul");
-      list.className = "prc-ActionList-ActionList-rPFF2 Assignees-module__assigneesList__ZKD6F";
-      list.setAttribute("data-component", "ActionList");
-      list.setAttribute("data-dividers", "false");
-      list.setAttribute("data-variant", "full");
-      container.appendChild(list);
+    const syncedByMainWorld = input.getAttribute(GITHUB_ASSIGNEE_SYNCED_FILTER_VALUE_ATTR) === "1";
+    input.removeAttribute(GITHUB_ASSIGNEE_PENDING_FILTER_VALUE_ATTR);
+    input.removeAttribute(GITHUB_ASSIGNEE_SYNCED_FILTER_VALUE_ATTR);
+
+    if (syncedByMainWorld) {
+      githubAssigneeProgrammaticInputValues.delete(input);
+      return true;
     }
 
-    const listContainer = list.closest('[class*="hiddenChildrenContainer"], [class*="childrenContainer"]');
-    if (listContainer) {
-      listContainer.hidden = false;
-      listContainer.style.display = actors.length > 0 ? "" : "none";
+    const previousValue = input.value;
+    const prototype = Object.getPrototypeOf(input);
+    const prototypeSetter =
+      Object.getOwnPropertyDescriptor(prototype, "value")?.set ||
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement?.prototype || {}, "value")?.set;
+
+    if (prototypeSetter) {
+      prototypeSetter.call(input, nextValue);
+    } else {
+      input.value = nextValue;
     }
 
-    list.replaceChildren();
-    actors.forEach(actor => {
-      const item = document.createElement("li");
-      item.setAttribute("data-component", "ActionList.Item");
-      item.className = "prc-ActionList-ActionListItem-So4vC";
+    input._valueTracker?.setValue?.(previousValue);
 
-      const link = document.createElement("a");
-      link.className = "prc-ActionList-ActionListContent-KBb8- prc-Link-Link-9ZwDx";
-      link.setAttribute("data-component", "Link");
-      link.href = `https://github.com/${encodeURIComponent(actor.login)}`;
-
-      const avatarWrap = document.createElement("span");
-      avatarWrap.className = "prc-ActionList-LeadingVisual-NBr28 prc-ActionList-VisualWrap-bdCsS";
-      avatarWrap.setAttribute("data-component", "ActionList.LeadingVisual");
-      const avatar = document.createElement("img");
-      avatar.className = "prc-Avatar-Avatar-0xaUi";
-      avatar.setAttribute("data-component", "Avatar");
-      avatar.setAttribute("data-testid", "github-avatar");
-      avatar.alt = `@${actor.login}`;
-      avatar.width = 20;
-      avatar.height = 20;
-      avatar.src = actor.avatarUrl || `https://github.com/${encodeURIComponent(actor.login)}.png?size=40`;
-      avatarWrap.appendChild(avatar);
-
-      const labelWrap = document.createElement("span");
-      labelWrap.className = "prc-ActionList-ActionListSubContent-gKsFp";
-      labelWrap.setAttribute("data-component", "ActionList.Item--DividerContainer");
-      const label = document.createElement("span");
-      label.className = "prc-ActionList-ItemLabel-81ohH";
-      label.setAttribute("data-component", "ActionList.Item.Label");
-      label.textContent = actor.login;
-      labelWrap.appendChild(label);
-
-      link.appendChild(avatarWrap);
-      link.appendChild(labelWrap);
-      item.appendChild(link);
-      list.appendChild(item);
-    });
-  }
-
-  function getGitHubSidebarAssigneeLogins() {
-    const section = document.querySelector('[data-testid="sidebar-assignees-section"]');
-    if (!section) return [];
-
-    return Array.from(section.querySelectorAll('a[href^="https://github.com/"], a[href^="/"]'))
-      .map(link => {
-        try {
-          const url = new URL(link.getAttribute("href") || "", window.location.origin);
-          if (url.hostname !== "github.com") return "";
-          const login = url.pathname.split("/").filter(Boolean)[0] || "";
-          return normalizeGitHubAliasSearchText(login);
-        } catch (error) {
-          return "";
-        }
-      })
-      .filter(Boolean);
-  }
-
-  function flushGitHubAssigneeAliasSelectionState(picker) {
-    const state = githubAssigneeAliasSelectionState.get(picker);
-    if (!state?.dirty || state.saving) return;
-
-    state.saving = (async () => {
-      let context = getGitHubAssignableContext();
-      if (!state.issueId && !context?.issueId) {
-        context = await fetchGitHubAssignableContext();
-      }
-
-      const issueId = state.issueId || context?.issueId || "";
-      if (!issueId) {
-        console.warn("[GitHub Handler] 未能取得 assignable id，无法保存自管 assignee 选择");
-        throw new Error("未能取得 assignable id");
-      }
-
-      state.issueId = issueId;
-      if (context?.assignedActors?.length && state.baseActors.size === 0) {
-        state.baseActors = createGitHubAssigneeActorMap(context.assignedActors);
-      }
-
-      const sidebarAssigneeLogins = getGitHubSidebarAssigneeLogins();
-      if (state.baseActors.size === 0 && sidebarAssigneeLogins.length > 0) {
-        console.warn("[GitHub Handler] 无法读取当前 assignees 的 GitHub 用户 ID，取消自管保存以避免覆盖已有 assignees");
-        throw new Error("无法读取当前 assignees 的 GitHub 用户 ID");
-      }
-
-      const pendingActors = Array.from(state.selectedActors.entries())
-        .filter(([, actor]) => !actor?.id);
-      for (const [normalizedLogin, actor] of pendingActors) {
-        const resolvedActor = await fetchGitHubAssigneeActor(actor?.login || normalizedLogin, picker);
-        if (resolvedActor?.id) {
-          state.selectedActors.set(normalizedLogin, resolvedActor);
-        }
-      }
-
-      const unresolvedActors = Array.from(state.selectedActors.values()).filter(actor => !actor?.id);
-      if (unresolvedActors.length > 0) {
-        throw new Error(`未能取得 GitHub 用户 ID: ${unresolvedActors.map(actor => actor.login).join(", ")}`);
-      }
-
-      const selectedActors = Array.from(state.selectedActors.values());
-      const actorIds = Array.from(new Set(selectedActors.map(actor => actor.id)));
-      await saveGitHubAssigneeActors(issueId, actorIds);
-      state.dirty = false;
-      state.baseActors = new Map(state.selectedActors);
-      renderGitHubAssigneeSidebarActors(selectedActors);
-    })()
-      .catch(error => {
-        state.saving = null;
-        state.dirty = true;
-        console.error("[GitHub Handler] 保存 assignee 失败:", error);
-      });
-  }
-
-  function getGitHubAssigneeActorFromPicker(picker, login, item = null) {
-    return (
-      getCachedGitHubAssigneeActor(login) ||
-      getGitHubAssigneeActorFromItem(item, login) ||
-      getGitHubAssigneeActorFromItem(findNativeGitHubAssigneeItemByLogin(picker, login), login) ||
-      normalizeGitHubAssigneeActor({ login }, login)
-    );
-  }
-
-  function updateGitHubAssigneeItemActorStatus(item, actor) {
-    if (!item || !actor?.id) return;
-
-    item.setAttribute("data-lark-assignee-actor-id", actor.id);
-    item.removeAttribute("data-lark-assignee-error");
-    item.removeAttribute("title");
-  }
-
-  function maybeResolveGitHubAssigneeActorAfterSelection(picker, login, actor, item) {
-    if (actor?.id) {
-      updateGitHubAssigneeItemActorStatus(item, actor);
-      return;
+    try {
+      const InputEventCtor = window.InputEvent || InputEvent;
+      input.dispatchEvent(new InputEventCtor("input", {
+        bubbles: true,
+        cancelable: false,
+        composed: true,
+        data: nextValue,
+        inputType: "insertText",
+      }));
+    } catch (error) {
+      input.dispatchEvent(new Event("input", { bubbles: true }));
     }
 
-    resolveGitHubAssigneeSelectedActor(picker, login, item);
+    githubAssigneeProgrammaticInputValues.delete(input);
+    return true;
+  }
+
+  function isGitHubAssigneePickerLoading(picker) {
+    if (!picker) return false;
+    if (picker.querySelector('[aria-busy="true"]:not(.github-assignee-alias-result), svg[class*="Spinner"], [data-testid*="loading" i]')) {
+      return true;
+    }
+
+    return /\bLoading\b/i.test(picker.textContent || "");
+  }
+
+  function isGitHubAssigneeLoginFetchAlreadyInFlight(picker, input, login) {
+    const normalizedLogin = normalizeGitHubAliasSearchText(login);
+    if (!normalizedLogin || !input) return false;
+
+    const currentQuery = input.value || "";
+    if (normalizeGitHubAliasSearchText(resolveGitHubAssigneeLogin(currentQuery)) !== normalizedLogin) {
+      return false;
+    }
+
+    const script = document.getElementById(GITHUB_ASSIGNEE_ALIAS_MAP_SCRIPT_ID);
+    const lastRewrittenLogin = normalizeGitHubAliasSearchText(script?.getAttribute("data-last-rewritten-login") || "");
+    const lastRewrittenAt = Number(script?.getAttribute("data-last-rewritten-at") || 0);
+    if (!lastRewrittenLogin || lastRewrittenLogin !== normalizedLogin || !Number.isFinite(lastRewrittenAt)) {
+      return false;
+    }
+
+    const ageMs = Date.now() - lastRewrittenAt;
+    if (ageMs < 0 || ageMs > 8000) {
+      return false;
+    }
+
+    return ageMs < 1500 || isGitHubAssigneePickerLoading(picker);
   }
 
   function dispatchGitHubNativeAssigneeClick(nativeItem) {
     if (!nativeItem) return false;
 
+    if (nativeItem.getAttribute("data-lark-assignee-alias-duplicate") === "true") {
+      nativeItem.removeAttribute("data-lark-assignee-alias-duplicate");
+      nativeItem.style.display = "";
+    }
+
+    const MouseEventCtor = window.MouseEvent || MouseEvent;
     ["mousedown", "mouseup", "click"].forEach(eventName => {
-      nativeItem.dispatchEvent(new MouseEvent(eventName, {
+      nativeItem.dispatchEvent(new MouseEventCtor(eventName, {
         bubbles: true,
         cancelable: true,
+        composed: true,
         view: window,
       }));
     });
@@ -3468,48 +3589,182 @@ export function createGitHubHandler(context) {
     return true;
   }
 
-  function waitForNativeGitHubAssigneeItemByLogin(picker, login, timeout = 1200) {
+  function waitForNativeGitHubAssigneeItemByLogin(picker, login, options = {}) {
+    const {
+      timeout = GITHUB_ASSIGNEE_NATIVE_ITEM_WAIT_TIMEOUT,
+      isCancelled = () => false,
+    } = typeof options === "number" ? { timeout: options } : options;
+
     const nativeItem = findNativeGitHubAssigneeItemByLogin(picker, login);
     if (nativeItem) return Promise.resolve(nativeItem);
-    if (!picker) return Promise.resolve(null);
+    if (!picker || isCancelled()) return Promise.resolve(null);
 
     return new Promise(resolve => {
-      const timer = setTimeout(() => {
+      let settled = false;
+      let sawLoading = isGitHubAssigneePickerLoading(picker);
+      const finish = result => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        clearTimeout(syntheticFallbackTimer);
         observer.disconnect();
-        resolve(findNativeGitHubAssigneeItemByLogin(picker, login));
+        resolve(result);
+      };
+
+      const timer = setTimeout(() => {
+        if (isCancelled()) {
+          finish(null);
+          return;
+        }
+        finish(
+          findNativeGitHubAssigneeItemByLogin(picker, login) ||
+          findSyntheticGitHubFilterByUserItemByLogin(picker, login)
+        );
       }, timeout);
 
-      const observer = new MutationObserver(() => {
-        const nextItem = findNativeGitHubAssigneeItemByLogin(picker, login);
-        if (!nextItem) return;
+      const syntheticFallbackTimer = setTimeout(() => {
+        if (isCancelled()) {
+          finish(null);
+          return;
+        }
+        if (isGitHubAssigneePickerLoading(picker)) {
+          sawLoading = true;
+          return;
+        }
+        const realItem = findNativeGitHubAssigneeItemByLogin(picker, login);
+        if (realItem) {
+          finish(realItem);
+          return;
+        }
+        const syntheticItem = findSyntheticGitHubFilterByUserItemByLogin(picker, login);
+        if (syntheticItem) {
+          finish(syntheticItem);
+        }
+      }, 1200);
 
-        clearTimeout(timer);
-        observer.disconnect();
-        resolve(nextItem);
+      const observer = new MutationObserver(() => {
+        if (isCancelled()) {
+          finish(null);
+          return;
+        }
+
+        const nextItem = findNativeGitHubAssigneeItemByLogin(picker, login);
+        if (nextItem) {
+          finish(nextItem);
+          return;
+        }
+
+        const currentlyLoading = isGitHubAssigneePickerLoading(picker);
+        if (currentlyLoading) {
+          sawLoading = true;
+          return;
+        }
+
+        if (sawLoading) {
+          const syntheticItem = findSyntheticGitHubFilterByUserItemByLogin(picker, login);
+          if (syntheticItem) {
+            finish(syntheticItem);
+          }
+        }
       });
 
       observer.observe(picker, {
         childList: true,
         subtree: true,
+        characterData: true,
       });
     });
   }
 
   async function activateNativeGitHubAssigneeAliasResult(item, picker, login) {
+    if (!picker || !login) return "failed";
+
+    const immediateNativeItem = findNativeGitHubAssigneeItemByLogin(picker, login);
+    if (immediateNativeItem) {
+      githubAssigneePendingActivation.delete(picker);
+      item?.removeAttribute?.("aria-busy");
+      const activated = dispatchGitHubNativeAssigneeClick(immediateNativeItem);
+      if (activated) {
+        setTimeout(() => {
+          syncGitHubAssigneeAliasResultSelection(picker);
+        }, 50);
+      }
+      return activated ? "activated" : "failed";
+    }
+
+    const normalizedLogin = normalizeGitHubAliasSearchText(login);
+    const currentActivation = githubAssigneePendingActivation.get(picker);
+    if (currentActivation && currentActivation.normalizedLogin === normalizedLogin) {
+      return "pending";
+    }
+
+    const activation = {
+      id: ++githubAssigneeActivationSeq,
+      login,
+      normalizedLogin,
+    };
+    githubAssigneePendingActivation.set(picker, activation);
     item?.setAttribute?.("aria-busy", "true");
-    const nativeItem = await waitForNativeGitHubAssigneeItemByLogin(picker, login);
+    item?.removeAttribute?.("data-lark-assignee-error");
+    item?.removeAttribute?.("title");
+
+    const input = picker.querySelector(GITHUB_USER_FILTER_INPUT_SELECTOR);
+    let fallbackInputTimer = null;
+    if (input) {
+      if (!isGitHubAssigneeLoginFetchAlreadyInFlight(picker, input, login)) {
+        setGitHubFilterInputValue(input, login);
+      } else if (normalizeGitHubAliasSearchText(input.value) !== normalizedLogin) {
+        fallbackInputTimer = setTimeout(() => {
+          fallbackInputTimer = null;
+          if (
+            picker.isConnected &&
+            githubAssigneePendingActivation.get(picker)?.id === activation.id &&
+            !findNativeGitHubAssigneeItemByLogin(picker, login) &&
+            !isGitHubAssigneePickerLoading(picker)
+          ) {
+            setGitHubFilterInputValue(input, login);
+          }
+        }, 2500);
+      }
+    }
+
+    const isCancelled = () => (
+      !picker.isConnected ||
+      githubAssigneePendingActivation.get(picker)?.id !== activation.id
+    );
+
+    const nativeItem = await waitForNativeGitHubAssigneeItemByLogin(picker, login, {
+      timeout: GITHUB_ASSIGNEE_NATIVE_ITEM_WAIT_TIMEOUT,
+      isCancelled,
+    });
+    if (fallbackInputTimer) {
+      clearTimeout(fallbackInputTimer);
+    }
+
+    if (isCancelled()) {
+      item?.removeAttribute?.("aria-busy");
+      return "cancelled";
+    }
+
+    githubAssigneePendingActivation.delete(picker);
     item?.removeAttribute?.("aria-busy");
-    if (!nativeItem) return false;
+    if (!nativeItem) {
+      return "failed";
+    }
+
+    resetGitHubAssigneeDuplicateItems(picker);
+    removeGitHubAssigneeAliasResults(picker);
+    resetGitHubAssigneeEmptyState(picker);
+    enhanceGitHubAssigneePickerItem(nativeItem);
 
     const activated = dispatchGitHubNativeAssigneeClick(nativeItem);
     if (activated) {
       setTimeout(() => {
-        const selected = nativeItem.getAttribute("aria-selected") === "true";
-        item?.setAttribute?.("aria-selected", selected ? "true" : "false");
+        syncGitHubAssigneeAliasResultSelection(picker);
       }, 50);
     }
 
-    return activated;
+    return activated ? "activated" : "failed";
   }
 
   async function activateGitHubAssigneeAliasResult(item) {
@@ -3517,15 +3772,17 @@ export function createGitHubHandler(context) {
     if (!login) return;
 
     const picker = item.closest('[data-testid="filtered-action-list"]');
-    if (await activateNativeGitHubAssigneeAliasResult(item, picker, login)) {
+    const status = await activateNativeGitHubAssigneeAliasResult(item, picker, login);
+    if (status === "activated" || status === "pending" || status === "cancelled") {
       item.removeAttribute("data-lark-assignee-error");
       item.removeAttribute("title");
       return;
     }
 
+    const pickerLabel = isGitHubAuthorPicker(picker) ? "author" : "assignee";
     item.setAttribute("data-lark-assignee-error", "true");
-    item.setAttribute("title", "未找到 GitHub 原生 assignee 结果，无法复用原生选择");
-    console.warn("[GitHub Handler] 未找到 GitHub 原生 assignee 结果，无法复用原生选择:", login);
+    item.setAttribute("title", `未找到 GitHub 原生 ${pickerLabel} 结果，无法复用原生选择`);
+    console.warn(`[GitHub Handler] 未找到 GitHub 原生 ${pickerLabel} 结果，无法复用原生选择:`, login);
   }
 
   function buildGitHubAssigneeAliasDescription(userInfo, fallbackDescription = "") {
@@ -3541,17 +3798,36 @@ export function createGitHubHandler(context) {
     return `${description} (${displayName})`;
   }
 
-  function createGitHubAssigneeAliasResult(match, nativeItem = null) {
+  function getGitHubAliasResultItemClassName(picker, nativeItem = null) {
+    const sampleNativeItem = nativeItem ||
+      collectGitHubAssigneePickerItems(picker).find(item => !isGitHubSyntheticFilterByUserOption(item)) ||
+      collectGitHubAssigneePickerItems(picker)[0] ||
+      null;
+    const liveNativeClassName = (sampleNativeItem?.className || "").trim();
+    if (liveNativeClassName && picker) {
+      picker.setAttribute("data-lark-native-item-class", liveNativeClassName);
+    }
+
+    const cachedNativeClassName = liveNativeClassName ||
+      (picker?.getAttribute?.("data-lark-native-item-class") || "").trim();
+
+    return cachedNativeClassName
+      ? `github-assignee-alias-result ${cachedNativeClassName}`
+      : "github-assignee-alias-result prc-ActionList-ActionListItem-So4vC AssigneePickerBase-module__Item__krJon";
+  }
+
+  function createGitHubAssigneeAliasResult(match, nativeItem = null, picker = null) {
     const item = document.createElement("li");
+    const isSelected = nativeItem?.getAttribute("aria-selected") === "true";
     item.tabIndex = -1;
     item.setAttribute("role", "option");
-    item.setAttribute("aria-selected", nativeItem?.getAttribute("aria-selected") === "true" ? "true" : "false");
+    item.setAttribute("aria-selected", isSelected ? "true" : "false");
     item.setAttribute("data-component", "ActionList.Item");
     item.setAttribute("data-lark-assignee-login", match.login);
     if (match.actor?.id) {
       item.setAttribute("data-lark-assignee-actor-id", match.actor.id);
     }
-    item.className = "github-assignee-alias-result prc-ActionList-ActionListItem-So4vC AssigneePickerBase-module__Item__krJon";
+    item.className = getGitHubAliasResultItemClassName(picker, nativeItem);
 
     const content = document.createElement("div");
     content.className = "prc-ActionList-ActionListContent-KBb8-";
@@ -3564,9 +3840,6 @@ export function createGitHubHandler(context) {
     const selection = document.createElement("span");
     selection.className = "prc-ActionList-LeadingAction-hbWbh prc-ActionList-VisualWrap-bdCsS";
     selection.setAttribute("data-component", "ActionList.Selection");
-    const checkbox = document.createElement("div");
-    checkbox.className = "prc-ActionList-MultiSelectCheckbox-2OqxZ";
-    selection.appendChild(checkbox);
     content.appendChild(selection);
 
     const avatarWrap = document.createElement("span");
@@ -3613,6 +3886,7 @@ export function createGitHubHandler(context) {
     subContent.appendChild(descriptionWrap);
     content.appendChild(subContent);
     item.appendChild(content);
+    syncGitHubAliasItemSelectionVisual(item, picker, isSelected);
 
     item.addEventListener("mousedown", event => {
       event.preventDefault();
@@ -3622,41 +3896,50 @@ export function createGitHubHandler(context) {
       event.stopPropagation();
       activateGitHubAssigneeAliasResult(item);
     });
-    item.addEventListener("mouseenter", () => {
-      const picker = item.closest('[data-testid="filtered-action-list"]');
-      const input = picker?.querySelector?.(GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR);
-      const login = item.getAttribute("data-lark-assignee-login") || "";
-      if (input && login) {
-        prefetchGitHubAssigneeAliasResults(input, [{ login }]);
-      }
-    });
 
     return item;
   }
 
-  function getLatestGitHubAssigneePickerRequestUrl() {
-    try {
-      const entries = performance.getEntriesByType("resource")
-        .map(entry => entry.name)
-        .filter(name => name.includes("/_ghui/item-pickers/assignees"));
+  function updateGitHubAssigneeAliasResult(item, match, nativeItem = null, picker = null) {
+    if (!item || !match) return item;
 
-      return entries.length > 0 ? entries[entries.length - 1] : "";
-    } catch (error) {
-      return "";
+    const nextClassName = getGitHubAliasResultItemClassName(picker, nativeItem);
+    if (item.className !== nextClassName) {
+      item.className = nextClassName;
     }
-  }
 
-  function buildGitHubAssigneePickerFetchUrl(login) {
-    const latestUrl = getLatestGitHubAssigneePickerRequestUrl();
-    if (!latestUrl) return "";
-
-    try {
-      const url = new URL(latestUrl, window.location.origin);
-      url.searchParams.set("query", resolveGitHubAssigneeLogin(login));
-      return url.toString();
-    } catch (error) {
-      return "";
+    if (match.actor?.id) {
+      item.setAttribute("data-lark-assignee-actor-id", match.actor.id);
     }
+
+    const isSelected = isGitHubAssigneeAliasSelected(picker, match.login);
+    const nextSelected = isSelected ? "true" : "false";
+    if (item.getAttribute("aria-selected") !== nextSelected) {
+      item.setAttribute("aria-selected", nextSelected);
+    }
+    syncGitHubAliasItemSelectionVisual(item, picker, isSelected);
+
+    const descriptionText = buildGitHubAssigneeAliasDescription(
+      match.userInfo,
+      getGitHubAssigneeItemDescription(nativeItem) || match.login
+    );
+    const descriptionWrap = item.querySelector('[data-description-variant="inline"]') || item;
+    let descriptionNode = item.querySelector('[data-component="ActionList.Description"]');
+    if (descriptionText) {
+      if (!descriptionNode) {
+        descriptionNode = document.createElement("span");
+        descriptionNode.className = "prc-ActionList-Description-Z-EZJ";
+        descriptionNode.setAttribute("data-component", "ActionList.Description");
+        descriptionWrap.appendChild(descriptionNode);
+      }
+      if (descriptionNode.textContent !== descriptionText) {
+        descriptionNode.textContent = descriptionText;
+      }
+    } else if (descriptionNode) {
+      descriptionNode.remove();
+    }
+
+    return item;
   }
 
   function getGitHubFetchNonce() {
@@ -3675,238 +3958,6 @@ export function createGitHubHandler(context) {
 
   function getGitHubClientVersion() {
     return document.querySelector('meta[name="release"]')?.getAttribute("content") || "";
-  }
-
-  async function fetchGitHubAssigneePicker(login) {
-    const resolvedLogin = resolveGitHubAssigneeLogin(login);
-    const url = buildGitHubAssigneePickerFetchUrl(resolvedLogin);
-    if (!url) return null;
-
-    const headers = {
-      accept: "application/json",
-      "GitHub-Verified-Fetch": "true",
-      "X-Requested-With": "XMLHttpRequest",
-    };
-    const fetchNonce = getGitHubFetchNonce();
-    if (fetchNonce) {
-      headers["X-Fetch-Nonce"] = fetchNonce;
-    }
-
-    const response = await fetch(url, {
-      credentials: "include",
-      headers,
-    });
-    updateGitHubFetchNonce(response);
-    if (!response.ok) return null;
-
-    const contentType = response.headers.get("content-type") || "";
-    if (contentType.includes("application/json")) {
-      return response.json();
-    }
-
-    return response.text();
-  }
-
-  function extractGitHubAssigneeActorFromResponse(value, login, seen = new WeakSet()) {
-    const resolvedLogin = resolveGitHubAssigneeLogin(login);
-    const normalizedLogin = normalizeGitHubAliasSearchText(resolvedLogin);
-    if (!value || !normalizedLogin) return null;
-
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        const actor = extractGitHubAssigneeActorFromResponse(item, login, seen);
-        if (actor?.id) return actor;
-      }
-      return null;
-    }
-
-    if (typeof value !== "object") return null;
-    if (seen.has(value)) return null;
-    seen.add(value);
-
-    const actor = normalizeGitHubAssigneeActor(value, resolvedLogin);
-    if (
-      actor?.id &&
-      normalizeGitHubAliasSearchText(actor.login) === normalizedLogin
-    ) {
-      return cacheGitHubAssigneeActor(actor);
-    }
-
-    for (const item of Object.values(value)) {
-      const nestedActor = extractGitHubAssigneeActorFromResponse(item, login, seen);
-      if (nestedActor?.id) return nestedActor;
-    }
-
-    return null;
-  }
-
-  function collectGitHubAssigneeResponseHtml(value, htmlParts = []) {
-    if (!value) return htmlParts;
-
-    if (typeof value === "string") {
-      if (
-        value.includes("ActionList.Item") ||
-        value.includes("AssigneePickerBase") ||
-        value.includes("data-testid=\"github-avatar\"")
-      ) {
-        htmlParts.push(value);
-      }
-      return htmlParts;
-    }
-
-    if (Array.isArray(value)) {
-      value.forEach(item => collectGitHubAssigneeResponseHtml(item, htmlParts));
-      return htmlParts;
-    }
-
-    if (typeof value === "object") {
-      Object.values(value).forEach(item => collectGitHubAssigneeResponseHtml(item, htmlParts));
-    }
-
-    return htmlParts;
-  }
-
-  function parseGitHubAssigneeResponseItems(responseData, login) {
-    const resolvedLogin = resolveGitHubAssigneeLogin(login);
-    const normalizedLogin = normalizeGitHubAliasSearchText(resolvedLogin);
-    const htmlParts = collectGitHubAssigneeResponseHtml(responseData);
-    const items = [];
-
-    htmlParts.forEach(html => {
-      const template = document.createElement("template");
-      template.innerHTML = html;
-      template.content.querySelectorAll('[data-component="ActionList.Item"][role="option"]').forEach(item => {
-        if (normalizeGitHubAliasSearchText(getGitHubAssigneeItemLogin(item)) === normalizedLogin) {
-          items.push(item);
-        }
-      });
-    });
-
-    return items;
-  }
-
-  async function fetchGitHubAssigneeActor(login, picker = null) {
-    const resolvedLogin = resolveGitHubAssigneeLogin(login);
-    const cachedActor = getCachedGitHubAssigneeActor(resolvedLogin);
-    if (cachedActor?.id) return cachedActor;
-
-    const responseData = await fetchGitHubAssigneePicker(resolvedLogin);
-    const actor = extractGitHubAssigneeActorFromResponse(responseData, resolvedLogin);
-    if (actor?.id) return actor;
-
-    const input = picker?.querySelector?.(GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR);
-    const items = parseGitHubAssigneeResponseItems(responseData, resolvedLogin);
-    if (input && items.length > 0) {
-      cacheGitHubAssigneeNativeItems(input, resolvedLogin, items);
-    }
-
-    for (const item of items) {
-      const itemActor = getGitHubAssigneeActorFromItem(item, resolvedLogin);
-      if (itemActor?.id) return itemActor;
-    }
-
-    return null;
-  }
-
-  function cacheGitHubAssigneeNativeItems(input, login, items) {
-    if (!input || !items || items.length === 0) return false;
-
-    const picker = input.closest('[data-testid="filtered-action-list"]');
-    const listRoot = getOrCreateGitHubAssigneeAliasListRoot(picker);
-    if (!picker || !listRoot) return false;
-
-    const normalizedLogin = normalizeGitHubAliasSearchText(login);
-    picker.querySelectorAll(".github-assignee-prefetched-native-result").forEach(item => {
-      if (normalizeGitHubAliasSearchText(getGitHubAssigneeItemLogin(item)) === normalizedLogin) {
-        item.remove();
-      }
-    });
-
-    items.forEach(item => {
-      const actor = getGitHubAssigneeActorFromItem(item, login);
-      if (actor?.id) {
-        item.setAttribute("data-lark-assignee-actor-id", actor.id);
-      }
-      item.classList.add("github-assignee-prefetched-native-result");
-      listRoot.appendChild(item);
-    });
-
-    return true;
-  }
-
-  function getGitHubAssigneePrefetchState(input) {
-    const query = input?.value || "";
-    let state = githubAssigneeAliasPrefetchState.get(input);
-    if (!state || state.query !== query) {
-      state = {
-        query,
-        inFlight: new Set(),
-        done: new Set(),
-        queue: Promise.resolve(),
-      };
-      githubAssigneeAliasPrefetchState.set(input, state);
-    }
-
-    return state;
-  }
-
-  function prefetchGitHubAssigneeAliasResult(input, login, state) {
-    const resolvedLogin = resolveGitHubAssigneeLogin(login);
-    const normalizedLogin = normalizeGitHubAliasSearchText(resolvedLogin);
-    if (
-      !input ||
-      !normalizedLogin ||
-      input.value !== state.query ||
-      state.inFlight.has(normalizedLogin) ||
-      state.done.has(normalizedLogin)
-    ) {
-      return Promise.resolve();
-    }
-
-    const picker = input.closest('[data-testid="filtered-action-list"]');
-    if (!picker || findNativeGitHubAssigneeItemByLogin(picker, resolvedLogin)) {
-      state.done.add(normalizedLogin);
-      return Promise.resolve();
-    }
-
-    state.inFlight.add(normalizedLogin);
-    return fetchGitHubAssigneePicker(resolvedLogin)
-      .then(responseData => {
-        extractGitHubAssigneeActorFromResponse(responseData, resolvedLogin);
-        const items = parseGitHubAssigneeResponseItems(responseData, resolvedLogin);
-        cacheGitHubAssigneeNativeItems(input, resolvedLogin, items);
-      })
-      .finally(() => {
-        state.done.add(normalizedLogin);
-        state.inFlight.delete(normalizedLogin);
-
-        if (input.isConnected && input.value === state.query) {
-          renderGitHubAssigneeAliasResults(input);
-        }
-      });
-  }
-
-  function prefetchGitHubAssigneeAliasResults(input, matches) {
-    if (!input || !matches || matches.length === 0) return;
-
-    const state = getGitHubAssigneePrefetchState(input);
-    const uniqueMatches = [];
-    const seenLogins = new Set();
-    matches.forEach(match => {
-      const normalizedLogin = normalizeGitHubAliasSearchText(match.login);
-      if (!normalizedLogin || seenLogins.has(normalizedLogin)) return;
-
-      seenLogins.add(normalizedLogin);
-      uniqueMatches.push(match);
-    });
-
-    state.queue = state.queue.then(async () => {
-      for (const match of uniqueMatches) {
-        await prefetchGitHubAssigneeAliasResult(input, match.login, state);
-      }
-    }).catch(error => {
-      console.error("[GitHub Handler] 预热 assignee 搜索失败:", error);
-    });
   }
 
   function getGitHubAssigneeActorForMatch(match, nativeItem = null) {
@@ -3942,47 +3993,106 @@ export function createGitHubHandler(context) {
 
     bindGitHubAssigneeAliasPickerEvents(picker);
     resetGitHubAssigneeDuplicateItems(picker);
-    removeGitHubAssigneeAliasResults(picker);
-    resetGitHubAssigneeEmptyState(picker);
 
-    const matches = findGitHubAssigneeAliasMatches(input.value || "");
-    if (matches.length === 0) return;
+    const pendingActivation = githubAssigneePendingActivation.get(picker);
+    let matches = findGitHubAssigneeAliasMatches(input.value || "");
+    if (
+      pendingActivation &&
+      !findNativeGitHubAssigneeItemByLogin(picker, pendingActivation.login) &&
+      !matches.some(match => normalizeGitHubAliasSearchText(match.login) === pendingActivation.normalizedLogin)
+    ) {
+      matches = [
+        {
+          login: pendingActivation.login,
+          userInfo: getGitHubUserInfoByLogin(pendingActivation.login),
+        },
+        ...matches,
+      ];
+    }
+
+    const nativeItems = collectGitHubAssigneePickerItems(picker);
+    if (
+      !pendingActivation &&
+      matches.length === 1 &&
+      nativeItems.length === 1 &&
+      normalizeGitHubAliasSearchText(getGitHubAssigneeItemLogin(nativeItems[0])) ===
+        normalizeGitHubAliasSearchText(matches[0].login)
+    ) {
+      removeGitHubAssigneeAliasResults(picker);
+      resetGitHubAssigneeEmptyState(picker);
+      enhanceGitHubAssigneePickerItem(nativeItems[0]);
+      return;
+    }
+
+    if (matches.length === 0) {
+      removeGitHubAssigneeAliasResults(picker);
+      resetGitHubAssigneeEmptyState(picker);
+      return;
+    }
 
     const listRoot = getOrCreateGitHubAssigneeAliasListRoot(picker);
     if (!listRoot) return;
 
-    const nativeLogins = new Set(
-      collectGitHubAssigneePickerItems(picker)
-        .map(getGitHubAssigneeItemLogin)
-        .map(normalizeGitHubAliasSearchText)
-        .filter(Boolean)
-    );
+    const existingItemsByLogin = new Map();
+    Array.from(listRoot.querySelectorAll(".github-assignee-alias-result")).forEach(existingItem => {
+      const normalizedLogin = normalizeGitHubAliasSearchText(
+        existingItem.getAttribute("data-lark-assignee-login") || ""
+      );
+      if (normalizedLogin && !existingItemsByLogin.has(normalizedLogin)) {
+        existingItemsByLogin.set(normalizedLogin, existingItem);
+      } else {
+        existingItem.remove();
+      }
+    });
 
-    const fragment = document.createDocumentFragment();
-    const prefetchMatches = [];
+    const desiredItems = [];
+    const desiredLogins = new Set();
     matches.forEach(match => {
       const normalizedLogin = normalizeGitHubAliasSearchText(match.login);
+      if (!normalizedLogin || desiredLogins.has(normalizedLogin)) return;
+      desiredLogins.add(normalizedLogin);
+
       const duplicateItem = findNativeGitHubAssigneeItemByLogin(picker, match.login);
       if (duplicateItem) {
         duplicateItem.setAttribute("data-lark-assignee-alias-duplicate", "true");
         duplicateItem.style.display = "none";
-      } else {
-        prefetchMatches.push(match);
       }
 
-      if (!nativeLogins.has(normalizedLogin) || duplicateItem) {
-        fragment.appendChild(createGitHubAssigneeAliasResult(
-          prepareGitHubAssigneeAliasMatch(match, duplicateItem),
-          duplicateItem
-        ));
+      const preparedMatch = prepareGitHubAssigneeAliasMatch(match, duplicateItem);
+      const existingItem = existingItemsByLogin.get(normalizedLogin);
+      const resultItem = existingItem
+        ? updateGitHubAssigneeAliasResult(existingItem, preparedMatch, duplicateItem, picker)
+        : updateGitHubAssigneeAliasResult(
+            createGitHubAssigneeAliasResult(preparedMatch, duplicateItem, picker),
+            preparedMatch,
+            duplicateItem,
+            picker
+          );
+      if (pendingActivation && pendingActivation.normalizedLogin === normalizedLogin) {
+        resultItem.setAttribute("aria-busy", "true");
+      }
+      desiredItems.push(resultItem);
+    });
+
+    existingItemsByLogin.forEach((existingItem, normalizedLogin) => {
+      if (!desiredLogins.has(normalizedLogin)) {
+        existingItem.remove();
       }
     });
 
-    if (fragment.childNodes.length > 0) {
-      listRoot.insertBefore(fragment, listRoot.firstChild);
-      syncGitHubAssigneeAliasResultSelection(picker);
+    desiredItems.forEach((resultItem, index) => {
+      const currentAtIndex = listRoot.children[index];
+      if (currentAtIndex !== resultItem) {
+        listRoot.insertBefore(resultItem, currentAtIndex || null);
+      }
+    });
+
+    if (desiredItems.length > 0) {
+      resetGitHubAssigneeEmptyState(picker);
       hideGitHubAssigneeEmptyState(picker);
-      prefetchGitHubAssigneeAliasResults(input, prefetchMatches);
+    } else {
+      removeGitHubAssigneeAliasResults(picker);
+      resetGitHubAssigneeEmptyState(picker);
     }
   }
 
@@ -3990,12 +4100,23 @@ export function createGitHubHandler(context) {
     const label = item.querySelector('[data-component="ActionList.Item.Label"]');
     if (!label) return false;
 
+    const picker = item.closest?.('[data-testid="filtered-action-list"]');
+    if (picker && !isGitHubSyntheticFilterByUserOption(item)) {
+      const nativeClassName = (item.className || "").trim();
+      if (nativeClassName) {
+        picker.setAttribute("data-lark-native-item-class", nativeClassName);
+      }
+    }
+
+    const existingAlias = item.querySelector(".github-assignee-alias");
     const login = getGitHubAssigneeItemText(label).replace(/^@/, "");
     const userInfo = getGitHubUserInfoByLogin(login);
     const aliasText = buildGitHubAssigneeAliasDisplayText(userInfo);
-    if (!aliasText) return false;
+    if (!aliasText) {
+      existingAlias?.remove();
+      return false;
+    }
 
-    const existingAlias = item.querySelector(".github-assignee-alias");
     const description = item.querySelector('[data-component="ActionList.Description"]:not(.github-assignee-alias)');
     const descriptionText = (description?.textContent || "").trim();
     const normalizedAliasText = normalizeGitHubAliasSearchText(aliasText);
@@ -4061,8 +4182,8 @@ export function createGitHubHandler(context) {
     const aliasText = buildGitHubAssigneeAliasDisplayText(userInfo);
     if (!aliasText) return false;
 
-    const description = item.querySelector(".js-description");
-    const username = item.querySelector(".js-username");
+    const description = item.querySelector(".js-description, .select-menu-item-heading .description");
+    const username = item.querySelector(".js-username, .select-menu-item-heading strong, .select-menu-item-heading");
     const descriptionText = getGitHubLegacyAssigneeItemDescription(item);
     const normalizedAliasText = normalizeGitHubAliasSearchText(aliasText);
     if (
@@ -4105,7 +4226,7 @@ export function createGitHubHandler(context) {
 
     let previous = item.previousElementSibling;
     while (previous) {
-      if (previous.matches?.(".select-menu-item[role='menuitemcheckbox']")) return;
+      if (previous.matches?.(".select-menu-item[role='menuitemcheckbox'], .select-menu-item[role='menuitemradio']")) return;
       if (previous.matches?.(".select-menu-divider")) {
         previous.hidden = false;
         previous.removeAttribute("aria-hidden");
@@ -4132,7 +4253,7 @@ export function createGitHubHandler(context) {
       applyGitHubLegacyIssueAssigneeFallback(input);
       return;
     }
-    if (!isGitHubLegacyReviewerMenu(menu)) return;
+    if (!isGitHubLegacyLocalFilterMenu(menu)) return;
 
     const normalizedQuery = normalizeGitHubAliasSearchText(input.value || "");
     if (!normalizedQuery) {
@@ -4227,15 +4348,47 @@ export function createGitHubHandler(context) {
     }
 
     input.addEventListener("focus", () => {
-      ensureGitHubUserAliasMap().then(() => {
+      ensureGitHubUserAliasMap().then(aliasMap => {
+        syncGitHubAssigneeFetchAliasMap(aliasMap);
         renderGitHubAssigneeAliasResults(input);
         scheduleGitHubLegacyAssigneeAliasFilter(input);
         enhanceGitHubAssigneePickerItems(document.body);
       });
     });
     input.addEventListener("input", () => {
+      if (githubAssigneeProgrammaticInputValues.get(input) === input.value) {
+        githubAssigneeProgrammaticInputValues.delete(input);
+      } else {
+        const picker = input.closest?.('[data-testid="filtered-action-list"]');
+        if (picker) {
+          githubAssigneePendingActivation.delete(picker);
+        }
+      }
       handleGitHubAssigneeFilterInput(input);
     });
+    input.addEventListener("keydown", event => {
+      if (event.key !== "Enter" || event.isComposing) return;
+
+      const picker = input.closest?.('[data-testid="filtered-action-list"]');
+      if (!picker) return;
+
+      const visibleNativeItems = collectGitHubAssigneePickerItems(picker).filter(item => {
+        return (
+          item.getAttribute("data-lark-assignee-alias-duplicate") !== "true" &&
+          item.style.display !== "none" &&
+          !isGitHubSyntheticFilterByUserOption(item)
+        );
+      });
+      if (visibleNativeItems.length > 0) return;
+
+      const firstAliasItem = picker.querySelector(".github-assignee-alias-result");
+      if (!firstAliasItem) return;
+
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation?.();
+      activateGitHubAssigneeAliasResult(firstAliasItem);
+    }, true);
   }
 
   function enhanceGitHubAssigneePickerItems(root = document.body) {
@@ -4287,20 +4440,66 @@ export function createGitHubHandler(context) {
     }, delay);
   }
 
+  function isOwnGitHubAssigneeExtensionNode(node) {
+    const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+    if (!element) return false;
+
+    return Boolean(
+      element.matches?.(".github-assignee-alias, .github-assignee-alias-list, .github-assignee-alias-result, .github-assignee-legacy-search-tokens") ||
+      element.closest?.(".github-assignee-alias, .github-assignee-alias-list, .github-assignee-alias-result, .github-assignee-legacy-search-tokens")
+    );
+  }
+
   function hasGitHubAssigneePickerNode(node) {
-    if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
-    if (node.matches?.(".github-assignee-alias, .github-assignee-alias-list, .github-assignee-alias-result")) return false;
-    if (node.closest?.(".github-assignee-alias-list, .github-assignee-alias-result")) return false;
+    if (!node || isOwnGitHubAssigneeExtensionNode(node)) return false;
 
-    if (isGitHubAssigneeFilterInput(node)) return true;
-    if (node.querySelector?.(GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR)) return true;
-    if (node.querySelector?.(GITHUB_LEGACY_ASSIGNEE_FILTER_INPUT_SELECTOR)) return true;
-    if (getGitHubLegacyAssigneeMenu(node)) return true;
-    if (node.closest?.('[data-testid="filtered-action-list"]')) return true;
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    if (!element) return false;
 
-    return Boolean(node.matches?.(
+    if (isGitHubAssigneeFilterInput(element)) return true;
+    if (element.querySelector?.(GITHUB_USER_FILTER_INPUT_SELECTOR)) return true;
+    if (element.querySelector?.(GITHUB_LEGACY_ASSIGNEE_FILTER_INPUT_SELECTOR)) return true;
+    if (getGitHubLegacyAssigneeMenu(element)) return true;
+    if (element.closest?.('[data-testid="filtered-action-list"]')) return true;
+
+    return Boolean(element.matches?.(
       '[data-testid="filtered-action-list"], [data-testid="item-picker-root"], [data-component="ActionList.Item"][role="option"], details-menu.select-menu-modal, .select-menu-item[role="menuitemcheckbox"]'
     ));
+  }
+
+  function isRelevantGitHubAssigneeMutation(mutation) {
+    if (!mutation || isOwnGitHubAssigneeExtensionNode(mutation.target)) {
+      return false;
+    }
+
+    if (mutation.type === "attributes") {
+      return Boolean(
+        mutation.target?.nodeType === Node.ELEMENT_NODE &&
+        mutation.target.closest?.('[data-testid="filtered-action-list"]') &&
+        !isOwnGitHubAssigneeExtensionNode(mutation.target)
+      );
+    }
+
+    if (mutation.type === "characterData") {
+      return Boolean(mutation.target?.parentElement?.closest?.('[data-testid="filtered-action-list"]'));
+    }
+
+    const changedNodes = [
+      ...Array.from(mutation.addedNodes || []),
+      ...Array.from(mutation.removedNodes || []),
+    ];
+    if (changedNodes.length > 0 && changedNodes.every(isOwnGitHubAssigneeExtensionNode)) {
+      return false;
+    }
+
+    return (
+      Array.from(mutation.addedNodes || []).some(hasGitHubAssigneePickerNode) ||
+      Boolean(
+        mutation.removedNodes?.length &&
+        mutation.target?.nodeType === Node.ELEMENT_NODE &&
+        mutation.target.closest?.('[data-testid="filtered-action-list"]')
+      )
+    );
   }
 
   function collectRemovedGitHubAssigneePickers(node, pickerSet) {
@@ -4327,21 +4526,33 @@ export function createGitHubHandler(context) {
           collectRemovedGitHubAssigneePickers(node, removedPickers);
         });
       });
-      removedPickers.forEach(flushGitHubAssigneeAliasSelectionState);
-
-      const shouldScan = mutations.some(mutation => {
-        return Array.from(mutation.addedNodes).some(hasGitHubAssigneePickerNode);
+      removedPickers.forEach(picker => {
+        githubAssigneePendingActivation.delete(picker);
       });
+
+      const shouldScan = mutations.some(isRelevantGitHubAssigneeMutation);
 
       if (shouldScan) {
         scheduleGitHubAssigneePickerScan();
       }
     });
 
-    githubAssigneePickerObserver.observe(document.body, {
+    githubAssigneePickerObserver.observe(document.documentElement, {
       childList: true,
       subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["aria-selected"],
     });
+
+    const onAssigneeTriggerInteraction = event => {
+      const trigger = event.target?.closest?.(GITHUB_ASSIGNEE_TRIGGER_SELECTOR);
+      if (!trigger) return;
+
+      ensureGitHubUserAliasMap().then(syncGitHubAssigneeFetchAliasMap);
+    };
+    document.addEventListener("mousedown", onAssigneeTriggerInteraction, true);
+    document.addEventListener("focusin", onAssigneeTriggerInteraction, true);
 
     scanGitHubAssigneePickers(document.body);
   }

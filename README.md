@@ -8,7 +8,7 @@ GitHub Linker 是一个面向研发团队的浏览器插件，用来增强 GitHu
 
 ## 为什么值得安装
 
-- **更快找到正确的人**：在 GitHub hovercard、assignee 和 reviewer 选择器中补充团队目录里的中文名、拼音和邮箱前缀，降低“只认识登录名、不知道是谁”的沟通成本。
+- **更快找到正确的人**：在 GitHub hovercard、author、assignee 和 reviewer 选择器中补充团队目录里的中文名、拼音和邮箱前缀，降低“只认识登录名、不知道是谁”的沟通成本。
 - **支持多个 GitHub Org**：每个 Org 可以配置自己的用户目录仓库，插件会从当前仓库地址自动识别 Org，不需要反复切换配置。
 - **让代码和项目保持关联**：开启可选的飞书项目关联后，Commit、Issue 和 PR 中的 `#XX-xxx`、`#M-xxx`、`#F-xxx` 等编号可以直接跳转到对应项目，并根据 `fix`、`feat` 等提交类型识别 Issue 或 Story。
 - **缩短故障处理路径**：在 Sentry Issue 页面直接创建飞书工单，自动带入标题、描述和问题 URL，减少复制粘贴。
@@ -19,7 +19,7 @@ GitHub Linker 是一个面向研发团队的浏览器插件，用来增强 GitHu
 ### GitHub/GitLab 核心增强
 - 👤 **团队成员识别**：基于用户目录仓库中的 `GitHub / Name / Email` 映射，在 GitHub 原生 hovercard 中补充中文名。
 - 👥 **多 Org 用户映射**：按当前仓库所属 Org 自动加载对应目录。
-- 🔎 **Assignee/Reviewer 搜索增强**：支持中文名、拼音和邮箱前缀搜索。
+- 🔎 **Author/Assignee/Reviewer 搜索增强**：支持中文名、拼音和邮箱前缀搜索。
 - 🚀 **页面自动适配**：支持 GitHub Turbo 导航、标签切换和动态加载内容。
 - 🌐 **多平台支持**：支持 GitHub 和 GitLab。
 
@@ -110,8 +110,8 @@ npm run build
   - 例如：填写 `https://github.com/xindong/org`，插件会自动识别 Org 为 `xindong`
   - 插件根据当前仓库 URL 自动选择对应 Org 的映射
 - **用户目录格式**：目录仓库 README 需要包含 `GitHub` 列，以及 `Name`、`Email` 中的至少一列
-  - `Name` 会显示在 GitHub 原生 hovercard 中
-  - Issue/PR assignee 搜索支持 Name、中文名拼音和邮箱前缀
+  - `Name` 会显示在 GitHub 原生 hovercard 与筛选候选列表中
+  - Issue/PR author、assignee 和 reviewer 搜索支持 Name、中文名拼音（全拼与首字母）和邮箱前缀
 
 ### 更多设置
 
@@ -121,7 +121,7 @@ npm run build
 - **GitLab 域名**：用于匹配自建 GitLab 域名，多个域名用逗号分隔
 - **Sentry 工单关联**：配置 Sentry 域名和后端 API 地址后启用
 
-飞书关联关闭时，GitHub Org、用户映射和 assignee/reviewer 搜索增强仍然可用。
+飞书关联关闭时，GitHub Org、用户映射和 author/assignee/reviewer 搜索增强仍然可用。
 
 ## 使用场景
 
@@ -146,7 +146,7 @@ feat: 新增分享功能 #XX-123456789
 在 GitHub 仓库、Issue 或 PR 页面中：
 
 - 👤 根据当前 Org 在 hovercard 中显示用户中文名
-- 🔎 assignee/reviewer 搜索支持中文名、拼音和邮箱前缀
+- 🔎 author/assignee/reviewer 搜索支持中文名、拼音和邮箱前缀
 - 🔄 GitHub Turbo 导航后自动切换当前 Org 映射
 
 如果在“更多设置”中启用飞书关联，Commit、Issue 和 PR 中的项目编号还可以跳转到飞书项目。
@@ -309,7 +309,7 @@ chrome.storage.local.remove(['LARK_PROJECT_TYPE_CACHE', 'GITHUB_USER_ALIAS_CACHE
 
 #### 回归检查
 
-运行 `npm test` 检查网络失败恢复、缓存保护、卡片重建、插件干扰和 Org 切换；运行 `npm run build` 构建可本地加载的 `dist` 目录。
+运行 `npm test` 检查网络失败恢复、缓存保护、卡片重建、插件干扰、Org 切换及 Author/Assignee 筛选交互；运行 `npm run build` 构建可本地加载的 `dist` 目录。
 
 ## 更新日志
 
