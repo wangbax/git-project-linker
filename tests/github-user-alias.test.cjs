@@ -67,7 +67,6 @@ function fixture(t, { html = "", replies = [response()], storage = {}, organizat
     github: { enabled: true, organizations: organizations || [{ directoryUrl: SOURCE, enabled: true }] },
     lark: { enabled: false },
   };
-  window.process = { env: { isDev: "0" } };
   window.module = { exports: {} };
   window.exports = window.module.exports;
   window.console.error = (...args) => errors.push(args);

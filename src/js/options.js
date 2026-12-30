@@ -1,4 +1,4 @@
-import { getLarkConfig, setLarkConfig, isDev } from "./store";
+import { getLarkConfig, setLarkConfig } from "./store";
 import { MSG_EVENT } from "./event";
 import {
   formatOriginDisplayList,
@@ -10,18 +10,6 @@ import {
 } from "./permissions";
 
 function main() {
-  if (isDev) {
-    document.getElementById("dev-inject").style.display = "block";
-    const devInjectBtn = document.getElementById("dev-inject-btn");
-    if (devInjectBtn) {
-      devInjectBtn.addEventListener("click", function () {
-        const script = document.createElement("script");
-        script.src = "http://localhost:3000/index.js";
-        document.body.appendChild(script);
-      });
-    }
-  }
-
   const errorDom = document.getElementById("error");
   const successDom = document.getElementById("success");
   const loadingDom = document.getElementById("loading");

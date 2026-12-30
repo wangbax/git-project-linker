@@ -153,7 +153,6 @@ function createPickerFixture(t, {
     lark: { enabled: false },
   };
 
-  window.process = { env: { isDev: "0" } };
   window.module = { exports: {} };
   window.exports = window.module.exports;
   window.console.debug = () => {};

@@ -1,6 +1,5 @@
 const { series, src, watch, dest } = require("gulp");
 const gls = require("gulp-live-server");
-const dotenv = require("rollup-plugin-dotenv").default;
 const rollup = require("rollup");
 const fs = require("fs");
 const path = require("path");
@@ -16,7 +15,6 @@ function jsIndex() {
   return rollup
     .rollup({
       input: "./src/js/index.js",
-      plugins: [dotenv()],
     })
     .then((bundle) => {
       return bundle.write({
@@ -30,7 +28,6 @@ function jsBackground() {
   return rollup
     .rollup({
       input: "./src/js/background.js",
-      plugins: [dotenv()],
     })
     .then((bundle) => {
       return bundle.write({
@@ -44,7 +41,6 @@ function jsOptions() {
   return rollup
     .rollup({
       input: "./src/js/options.js",
-      plugins: [dotenv()],
     })
     .then((bundle) => {
       return bundle.write({
@@ -58,7 +54,6 @@ function jsSentry() {
   return rollup
     .rollup({
       input: "./src/js/sentry.js",
-      plugins: [dotenv()],
     })
     .then((bundle) => {
       return bundle.write({
