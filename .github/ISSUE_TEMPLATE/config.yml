@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 📖 使用与配置说明
+    url: https://github.com/wangbax/git-project-linker#readme
+    about: 查看 GitHub Org 用户目录表格格式与自建 GitLab / Sentry / 飞书按需域名授权配置指南
+  - name: 🧩 Chrome 应用商店主页
+    url: https://chromewebstore.google.com/detail/lark-project-linker/kekfhompghbimkcldfjjdhmgnnfkmfbd
+    about: 安装或查看当前商店正式发布版本

@@ -1,0 +1,43 @@
+name: ✨ 功能建议
+description: 提出新的研发协作增强点、交互改进或平台适配需求
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: 涉及平台或模块
+      options:
+        - GitHub 协作增强（成员映射 / 搜索筛选 / PR 体验）
+        - GitLab 协作增强
+        - Sentry 工单关联
+        - 飞书项目关联
+        - 扩展配置与权限体验
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用场景与当前痛点
+      description: 你在什么日常研发协作场景下遇到了不便？
+      placeholder: 例如：在查看跨团队 PR 时，希望能够...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望的方案与交互效果
+      description: 你希望扩展提供怎样的能力或界面交互？
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 参考示例或补充说明
+      description: 可选：附上页面结构说明、示意图或替代做法（请注意脱敏内部敏感信息）。
+    validations:
+      required: false
