@@ -2,7 +2,7 @@
   "name": "github-linker",
   "productName": "GitHub Linker",
   "description": "增强 GitHub/GitLab 研发协作的浏览器插件，帮助团队快速识别人、查找 author/assignee/reviewer，并关联代码、项目和 Sentry 问题",
-  "version": "2.5.3",
+  "version": "2.5.4",
   "scripts": {
     "test": "node --test tests/*.test.cjs",
     "build": "NODE_ENV=production gulp build",

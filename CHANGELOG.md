@@ -1,5 +1,15 @@
 # 更新日志
 
+## v2.5.4 (2026-12-30)
+
+**Bug 修复：**
+- 🐛 适配 GitHub PR 详情页新版 Primer React Reviewer 选择器（`Filter reviewers` / `/page_data/reviewers`），恢复 `Suggestions` 与 `Everyone else` 候选列表的中文名展示
+- 🐛 支持在 PR Reviewer 选择器中按中文名、全拼、拼音首字母和邮箱前缀搜索并点击/回车选择，搜索无原生匹配但存在映射候选时自动隐藏 `No reviewers available` 空态提示
+- 🐛 区分 PR 侧边栏待评审（`.octicon-dot-fill`）与已完成评审状态，修复已通过评审成员在 Reviewer 映射候选中被误标为已勾选的问题
+
+**开发维护：**
+- 🧪 新增 2 项新版 React PR Reviewer 选择器姓名补全、别名搜索与接口重写回归测试（共 26 项测试）
+
 ## v2.5.3 (2026-12-29)
 
 **新增功能：**

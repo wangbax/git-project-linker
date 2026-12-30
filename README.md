@@ -309,7 +309,7 @@ chrome.storage.local.remove(['LARK_PROJECT_TYPE_CACHE', 'GITHUB_USER_ALIAS_CACHE
 
 #### 回归检查
 
-运行 `npm test` 检查网络失败恢复、缓存保护、卡片重建、插件干扰、Org 切换及 Author/Assignee 筛选交互；运行 `npm run build` 构建可本地加载的 `dist` 目录。
+运行 `npm test` 检查网络失败恢复、缓存保护、卡片重建、插件干扰、Org 切换及 Author/Assignee/Reviewer 筛选交互；运行 `npm run build` 构建可本地加载的 `dist` 目录。
 
 ## 更新日志
 

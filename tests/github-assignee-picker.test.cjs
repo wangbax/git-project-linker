@@ -42,19 +42,49 @@ function nativeOptionHtml(login, description = login, selected = false) {
   </li>`;
 }
 
+function reviewerSuggestionOptionHtml(login, subtleName = "", reason = "Recently edited these files", selected = false) {
+  return `<li role="option" aria-selected="${selected ? "true" : "false"}" data-component="ActionList.Item" class="prc-ActionList-ActionListItem-So4vC prc-FilteredActionList-ActionListItem-RSinr">
+    <span data-component="ActionList.Selection"><div class="prc-ActionList-MultiSelectCheckbox-2OqxZ"></div></span>
+    <span data-component="ActionList.Item.Label">${login}${subtleName ? `<span class="inlineSubtleName__IDXa4S">${subtleName}</span>` : ""}</span>
+    <span data-component="ActionList.Description">${reason}</span>
+  </li>`;
+}
+
+function reviewerEveryoneOptionHtml(login, displayName = "", selected = false) {
+  return `<li role="option" aria-selected="${selected ? "true" : "false"}" data-component="ActionList.Item" class="prc-ActionList-ActionListItem-So4vC prc-FilteredActionList-ActionListItem-RSinr">
+    <span data-component="ActionList.Selection"><div class="prc-ActionList-MultiSelectCheckbox-2OqxZ"></div></span>
+    <span data-component="ActionList.Item.Label">
+      <span class="reviewerOption__5eOQau">
+        <span class="reviewerOptionLogin__bLvEK9">${login}</span>
+        ${displayName ? `<span class="reviewerOptionName__vaOHxC">${displayName}</span>` : ""}
+      </span>
+    </span>
+  </li>`;
+}
+
 function pickerHtml({
   filterKind = "assignee",
   initialItems = [nativeOptionHtml("wangbax", "wangbax", true)],
 } = {}) {
   const isAuthor = filterKind === "author";
-  const buttonLabel = isAuthor ? "Filter by author" : "Filter by assignee";
-  const buttonText = isAuthor ? "Author" : "Assignees";
-  const inputLabel = isAuthor ? "Filter authors" : "Filter assignees";
+  const isReviewer = filterKind === "reviewer";
+  const buttonLabel = isAuthor
+    ? "Filter by author"
+    : isReviewer
+      ? "Manage reviewers"
+      : "Filter by assignee";
+  const buttonText = isAuthor ? "Author" : isReviewer ? "Reviewers" : "Assignees";
+  const inputLabel = isAuthor
+    ? "Filter authors"
+    : isReviewer
+      ? "Filter reviewers"
+      : "Filter assignees";
+  const placeholder = isReviewer ? "Type or choose a user" : inputLabel;
   const multiselectable = isAuthor ? "false" : "true";
   return `
     <button type="button" aria-label="${buttonLabel}">${buttonText}</button>
     <div data-testid="filtered-action-list">
-      <input type="text" aria-label="${inputLabel}" placeholder="${inputLabel}" value="" />
+      <input type="text" aria-label="${inputLabel}" placeholder="${placeholder}" value="" />
       <div class="FilteredActionList-Container">
         <ul data-testid="item-picker-root" data-component="ActionList" role="listbox" aria-multiselectable="${multiselectable}">
           ${initialItems.join("")}
@@ -628,5 +658,199 @@ test("PR author filter selects synthetic author:<login> option for org colleague
 
   await f.advance(400);
   assert.deepEqual(clickedSyntheticLabels, ["author:Wr1y1"]);
+});
+
+test("React PR reviewer picker enhances Suggestions & Everyone-else items, hides SelectPanel empty state on initials query, and isolates pending reviewer selection", async t => {
+  const sidebarHtml = `
+    <section aria-label="Reviewers">
+      <button type="button" aria-label="Manage reviewers">Reviewers</button>
+      <div class="reviewerList__XUeF5Q">
+        <div class="reviewerRow__GGvypX withEffortMenu__-98tTK requestRow__-0sCBz">
+          <a href="https://github.com/apps/copilot-pull-request-reviewer">Copilot</a>
+        </div>
+        <div class="reviewerRow__GGvypX">
+          <a href="https://github.com/wangdezhao-a11y">wangdezhao-a11y</a>
+          <span class="octicon octicon-check"></span>
+        </div>
+        <div class="reviewerRow__GGvypX">
+          <a href="https://github.com/wangdong-dev">wangdong-dev</a>
+          <span class="octicon octicon-dot-fill"></span>
+        </div>
+      </div>
+    </section>
+    <section data-testid="sidebar-assignees-section">
+      <a href="https://github.com/wangbax">wangbax</a>
+    </section>
+    <div data-testid="filtered-action-list">
+      <input role="combobox" aria-label="Filter reviewers" placeholder="Type or choose a user" value="" />
+      <div class="prc-FilteredActionList-Container-647gF">
+        <ul data-component="ActionList" role="listbox" aria-multiselectable="true">
+          ${nativeOptionHtml("Copilot", "AI coding agent for tasks, projects, and automated work", false)}
+          ${reviewerSuggestionOptionHtml("uffy", "Uffy", "Recently edited these files", false)}
+          ${reviewerEveryoneOptionHtml("AaronChen314", "AaronChen", false)}
+          ${reviewerEveryoneOptionHtml("andoop", "", false)}
+          ${reviewerEveryoneOptionHtml("taptap/android", "Android", false)}
+        </ul>
+      </div>
+    </div>
+  `;
+
+  const f = createPickerFixture(t, {
+    url: "https://github.com/taptap/android/pull/3345",
+    html: sidebarHtml,
+    rows: [
+      ["wangbax", "王涛"],
+      ["uffy", "刘飞"],
+      ["AaronChen314", "陈宇"],
+      ["andoop", "安东"],
+      ["wangdezhao-a11y", "王德昭"],
+      ["wangdong-dev", "王东"],
+    ],
+    withFetchPatch: true,
+  });
+
+  await f.advance(100);
+
+  const items = Array.from(f.document.querySelectorAll('[data-component="ActionList.Item"][role="option"]'));
+  assert.doesNotMatch(items[0].textContent, /\(/, "Copilot item remains untouched");
+  assert.match(items[1].querySelector('[class*="inlineSubtleName"]').textContent, /Uffy \(刘飞\)/, "Suggestion item appends Chinese name to inlineSubtleName");
+  assert.equal(items[1].querySelector('[data-component="ActionList.Description"]').textContent, "Recently edited these files", "Suggestion reason line stays clean");
+  assert.match(items[2].querySelector('[class*="reviewerOptionName"]').textContent, /AaronChen \(陈宇\)/, "Everyone-else item appends Chinese name to reviewerOptionName");
+  assert.match(items[3].querySelector('[class*="reviewerOption"]').textContent, /andoop[\s\S]*\(安东\)/, "Everyone-else item without profile name appends standalone Chinese alias");
+  assert.equal(items[3].querySelector(".github-assignee-alias").hasAttribute("data-lark-reviewer-standalone-alias"), true);
+  assert.doesNotMatch(items[4].textContent, /\(/, "Team reviewer option taptap/android remains untouched");
+
+  const input = f.document.querySelector('input[aria-label="Filter reviewers"]');
+  const container = f.document.querySelector(".prc-FilteredActionList-Container-647gF");
+
+  function mountReviewerSearchResults(logins) {
+    container.querySelector('ul[data-component="ActionList"]:not(.github-assignee-alias-list)')?.remove();
+    container.querySelector('[data-component="SelectPanel.Message"]')?.remove();
+
+    if (logins.length === 0) {
+      const msg = f.document.createElement("div");
+      msg.setAttribute("data-component", "SelectPanel.Message");
+      msg.innerHTML = `<div data-component="SelectPanel.MessageTitle">No reviewers available</div><div data-component="SelectPanel.MessageBody">No reviewers match your search.</div>`;
+      container.appendChild(msg);
+      return;
+    }
+
+    const ul = f.document.createElement("ul");
+    ul.setAttribute("data-component", "ActionList");
+    ul.setAttribute("role", "listbox");
+    ul.setAttribute("aria-multiselectable", "true");
+    ul.innerHTML = logins.map(login => reviewerEveryoneOptionHtml(login, "", false)).join("");
+    container.appendChild(ul);
+    Array.from(ul.querySelectorAll('[role="option"]')).forEach(option => {
+      option.addEventListener("click", () => {
+        const next = option.getAttribute("aria-selected") === "true" ? "false" : "true";
+        option.setAttribute("aria-selected", next);
+      });
+    });
+  }
+
+  attachReactValueTracker(f.window, input, nextQuery => {
+    f.window.fetch(`https://github.com/taptap/android/pull/3345/page_data/reviewers?q=${encodeURIComponent(nextQuery)}`);
+    if (nextQuery === "wd") {
+      mountReviewerSearchResults([]);
+    } else if (nextQuery === "wangdezhao-a11y") {
+      f.window.setTimeout(() => {
+        mountReviewerSearchResults(["wangdezhao-a11y"]);
+      }, 400);
+    }
+  });
+
+  f.userType(input, "wd");
+  await f.advance(100);
+
+  const emptyMessage = container.querySelector('[data-component="SelectPanel.Message"]');
+  assert.ok(emptyMessage, "SelectPanel.Message mounted by React");
+  assert.equal(emptyMessage.style.display, "none", "No reviewers available empty state must be hidden while alias matches exist");
+
+  const aliasItems = Array.from(f.document.querySelectorAll(".github-assignee-alias-result"));
+  assert.deepEqual(
+    aliasItems.map(item => item.getAttribute("data-lark-assignee-login")),
+    ["wangdong-dev", "wangdezhao-a11y"],
+    "Exact initials wd (王东) ranks ahead of prefix wdz (王德昭)"
+  );
+
+  const wdPendingItem = aliasItems[0];
+  const wdzApprovedItem = aliasItems[1];
+  assert.equal(wdPendingItem.getAttribute("aria-selected"), "true", "Pending requested reviewer wangdong-dev shows selected state");
+  assert.equal(wdzApprovedItem.getAttribute("aria-selected"), "false", "Already-reviewed reviewer with re-request sync icon is not pre-selected");
+
+  wdzApprovedItem.dispatchEvent(new f.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  await f.advance(500);
+
+  const selectedNative = container.querySelector('ul[data-component="ActionList"]:not(.github-assignee-alias-list) [role="option"]');
+  assert.ok(selectedNative, "Native reviewer option mounted and clicked");
+  assert.equal(selectedNative.getAttribute("aria-selected"), "true");
+  assert.match(selectedNative.textContent, /王德昭/);
+});
+
+test("React PR reviewer fetch-patch rewrites unique Chinese query on /page_data/reviewers?q= without restarting slow request", async t => {
+  const f = createPickerFixture(t, {
+    url: "https://github.com/taptap/android/pull/3345",
+    html: pickerHtml({
+      filterKind: "reviewer",
+      initialItems: [reviewerEveryoneOptionHtml("AaronChen314", "AaronChen", false)],
+    }),
+    rows: [
+      ["wangdezhao-a11y", "王德昭"],
+      ["AaronChen314", "陈宇"],
+    ],
+    withFetchPatch: true,
+  });
+
+  const input = f.document.querySelector('input[aria-label="Filter reviewers"]');
+  const picker = f.document.querySelector('[data-testid="filtered-action-list"]');
+  const reactQueries = [];
+
+  await f.advance(100);
+
+  attachReactValueTracker(f.window, input, nextQuery => {
+    reactQueries.push(nextQuery);
+    let spinner = picker.querySelector('[data-component="Spinner"]');
+    if (!spinner) {
+      spinner = f.document.createElement("span");
+      spinner.setAttribute("data-component", "Spinner");
+      picker.appendChild(spinner);
+    }
+    f.window.fetch(`https://github.com/taptap/android/pull/3345/page_data/reviewers?q=${encodeURIComponent(nextQuery)}`);
+    f.window.setTimeout(() => {
+      spinner.remove();
+      const container = picker.querySelector(".FilteredActionList-Container");
+      picker.querySelector('[data-testid="item-picker-root"]')?.remove();
+      const ul = f.document.createElement("ul");
+      ul.setAttribute("data-component", "ActionList");
+      ul.setAttribute("role", "listbox");
+      ul.setAttribute("aria-multiselectable", "true");
+      ul.innerHTML = reviewerEveryoneOptionHtml("wangdezhao-a11y", "", false);
+      container.appendChild(ul);
+      ul.querySelector('[role="option"]').addEventListener("click", event => {
+        event.currentTarget.setAttribute("aria-selected", "true");
+      });
+    }, 5700);
+  });
+
+  f.userType(input, "王德昭");
+  await f.advance(100);
+
+  const reviewerRequests = f.requests.filter(req => req.url.includes("/page_data/reviewers"));
+  assert.equal(reviewerRequests.length, 1);
+  assert.ok(reviewerRequests[0].url.includes("q=wangdezhao-a11y"), "fetch-patch rewrites /page_data/reviewers?q=王德昭 to login");
+
+  const aliasItem = f.document.querySelector('.github-assignee-alias-result[data-lark-assignee-login="wangdezhao-a11y"]');
+  assert.ok(aliasItem);
+  aliasItem.dispatchEvent(new f.window.MouseEvent("click", { bubbles: true, cancelable: true }));
+  await settle();
+
+  assert.deepEqual(reactQueries, ["王德昭"], "Does not abort in-flight rewritten /page_data/reviewers request");
+  await f.advance(5800);
+
+  const nativeOption = picker.querySelector('ul[data-component="ActionList"]:not(.github-assignee-alias-list) [role="option"]');
+  assert.ok(nativeOption);
+  assert.equal(nativeOption.getAttribute("aria-selected"), "true");
+  assert.match(nativeOption.textContent, /王德昭/);
 });
 

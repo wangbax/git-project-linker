@@ -57,6 +57,7 @@ export function createGitHubHandler(context) {
   const githubLegacyAssigneeFallbackSaveBound = new WeakSet();
   const githubLegacyAssigneeFallbackFormSelections = new WeakMap();
   const githubAssigneeAliasSelectionState = new WeakMap();
+  const githubAssigneePickerSessionSelections = new WeakMap();
   const githubAssigneeActorCache = new Map();
   const githubAssigneeAssignableContextCache = new Map();
   let githubFetchNonce = "";
@@ -77,18 +78,30 @@ export function createGitHubHandler(context) {
     'input[aria-label="Filter author"]',
     'input[placeholder="Filter author"]',
   ].join(', ');
+  const GITHUB_REVIEWER_FILTER_INPUT_SELECTOR = [
+    'input[aria-label="Filter reviewers"]',
+    'input[placeholder="Filter reviewers"]',
+    'input[aria-label="Filter reviewer"]',
+    'input[placeholder="Filter reviewer"]',
+    '[data-testid="filtered-action-list"] input[placeholder="Type or choose a user"]',
+  ].join(', ');
   const GITHUB_USER_FILTER_INPUT_SELECTOR = [
     GITHUB_ASSIGNEE_FILTER_INPUT_SELECTOR,
     GITHUB_AUTHOR_FILTER_INPUT_SELECTOR,
+    GITHUB_REVIEWER_FILTER_INPUT_SELECTOR,
   ].join(', ');
   const GITHUB_ASSIGNEE_TRIGGER_SELECTOR = [
     'button[aria-label*="assignee" i]',
     'summary[aria-label*="assignee" i]',
     'button[aria-label*="author" i]',
     'summary[aria-label*="author" i]',
+    'button[aria-label*="reviewer" i]',
+    'summary[aria-label*="reviewer" i]',
     '[data-testid="sidebar-assignees-section"] button',
+    '[data-testid="sidebar-reviewers-section"] button',
     'details#assignees-select-menu > summary',
     'details#author-select-menu > summary',
+    'details#reviewers-select-menu > summary',
   ].join(', ');
   const GITHUB_LEGACY_ASSIGNEE_FILTER_INPUT_SELECTOR = [
     'details-menu input#assignee-filter-field',
@@ -259,6 +272,9 @@ export function createGitHubHandler(context) {
       .github-assignee-alias {
         color: var(--fgColor-muted, #656d76);
         font-weight: 400;
+      }
+      .github-assignee-alias[data-lark-reviewer-standalone-alias="true"] {
+        margin-left: 4px;
       }
       .github-assignee-alias-result {
         cursor: pointer;
@@ -1950,6 +1966,10 @@ export function createGitHubHandler(context) {
     return Boolean(picker?.querySelector?.(GITHUB_AUTHOR_FILTER_INPUT_SELECTOR));
   }
 
+  function isGitHubReviewerPicker(picker) {
+    return Boolean(picker?.querySelector?.(GITHUB_REVIEWER_FILTER_INPUT_SELECTOR));
+  }
+
   function isGitHubMultiSelectUserPicker(picker) {
     if (isGitHubAuthorPicker(picker)) return false;
     const nativeRoot = getGitHubAssigneePickerRoot(picker);
@@ -2102,7 +2122,7 @@ export function createGitHubHandler(context) {
     });
   }
 
-  function getGitHubAssigneeItemText(element) {
+  function getGitHubAssigneeItemText(element, { excludeSelector = "" } = {}) {
     if (!element) return "";
 
     return Array.from(element.childNodes)
@@ -2111,11 +2131,14 @@ export function createGitHubHandler(context) {
           return node.textContent || "";
         }
 
-        if (
-          node.nodeType === Node.ELEMENT_NODE &&
-          !node.classList?.contains("github-assignee-alias")
-        ) {
-          return node.textContent || "";
+        if (node.nodeType === Node.ELEMENT_NODE) {
+          if (node.classList?.contains("github-assignee-alias")) {
+            return "";
+          }
+          if (excludeSelector && node.matches?.(excludeSelector)) {
+            return "";
+          }
+          return getGitHubAssigneeItemText(node, { excludeSelector });
         }
 
         return "";
@@ -2148,10 +2171,22 @@ export function createGitHubHandler(context) {
   }
 
   function getGitHubAssigneeItemLogin(item) {
+    const reviewerLogin = item?.querySelector?.('[class*="reviewerOptionLogin"]');
+    if (reviewerLogin) {
+      return getGitHubAssigneeItemText(reviewerLogin).replace(/^@/, "");
+    }
+
     const label = item?.querySelector?.('[data-component="ActionList.Item.Label"]');
     if (!label) return "";
 
-    return getGitHubAssigneeItemText(label).replace(/^@/, "");
+    return getGitHubAssigneeItemText(label, {
+      excludeSelector: '[class*="inlineSubtleName"], [class*="reviewerOptionName"]',
+    }).replace(/^@/, "");
+  }
+
+  function getGitHubAssigneeItemNativeName(item) {
+    const nameNode = item?.querySelector?.('[class*="reviewerOptionName"], [class*="inlineSubtleName"]');
+    return getGitHubAssigneeItemText(nameNode);
   }
 
   function getGitHubAssigneeItemDescription(item) {
@@ -3087,7 +3122,7 @@ export function createGitHubHandler(context) {
       "data-user-id",
     ]);
     const avatarUrl = item.querySelector?.('img[data-testid="github-avatar"], img')?.src || "";
-    const name = getGitHubAssigneeItemDescription(item);
+    const name = getGitHubAssigneeItemNativeName(item) || getGitHubAssigneeItemDescription(item);
     const actor = normalizeGitHubAssigneeActor({
       id,
       login,
@@ -3172,22 +3207,25 @@ export function createGitHubHandler(context) {
     });
   }
 
+  function isGitHubPickerEmptyStateElement(element) {
+    if (!element || element.matches?.('[data-component="ActionList"], .github-assignee-alias-list')) {
+      return false;
+    }
+
+    const text = (element.textContent || "").trim();
+    return (
+      /\bno\s+(?:assignees|authors|reviewers|users|items|results)\b/i.test(text) ||
+      text.includes("match your search") ||
+      text.includes("Try searching for a different name for results")
+    );
+  }
+
   function hideGitHubAssigneeEmptyState(picker) {
     const container = getGitHubAssigneePickerContainer(picker);
     if (!container) return;
 
     Array.from(container.children).forEach(child => {
-      if (child.matches?.('[data-component="ActionList"], .github-assignee-alias-list')) {
-        return;
-      }
-
-      const text = child.textContent || "";
-      if (
-        text.includes("No assignees were found") ||
-        text.includes("No authors were found") ||
-        text.includes("No users were found") ||
-        text.includes("Try searching for a different name for results")
-      ) {
+      if (isGitHubPickerEmptyStateElement(child)) {
         child.setAttribute("data-lark-assignee-empty-hidden", "true");
         child.style.display = "none";
       }
@@ -3360,6 +3398,64 @@ export function createGitHubHandler(context) {
     return logins;
   }
 
+  function recordGitHubPickerNativeItemSelection(item) {
+    if (!item || isGitHubSyntheticFilterByUserOption(item)) return;
+
+    const picker = item.closest?.('[data-testid="filtered-action-list"]');
+    if (!picker) return;
+
+    const normalizedLogin = normalizeGitHubAliasSearchText(getGitHubAssigneeItemLogin(item));
+    if (!normalizedLogin) return;
+
+    let sessionSelections = githubAssigneePickerSessionSelections.get(picker);
+    if (!sessionSelections) {
+      sessionSelections = new Map();
+      githubAssigneePickerSessionSelections.set(picker, sessionSelections);
+    }
+    sessionSelections.set(
+      normalizedLogin,
+      item.getAttribute("aria-selected") === "true" || item.getAttribute("aria-checked") === "true"
+    );
+  }
+
+  function getGitHubSidebarPendingReviewerLogins() {
+    const sections = new Set();
+    document.querySelectorAll('section[aria-label="Reviewers"], [data-testid="sidebar-reviewers-section"]').forEach(section => {
+      sections.add(section);
+    });
+    document.querySelectorAll('button[aria-label="Manage reviewers"], button[aria-label="Edit Reviewers"]').forEach(button => {
+      const container = button.closest('section, [class*="SidebarSection"], [data-testid*="reviewers" i]') || button.parentElement?.parentElement;
+      if (container) {
+        sections.add(container);
+      }
+    });
+    if (sections.size === 0) return [];
+
+    const logins = [];
+    sections.forEach(section => {
+      Array.from(section.querySelectorAll('a[href^="https://github.com/"], a[href^="/"]')).forEach(link => {
+        const row = link.closest('[class*="reviewerRow"]');
+        if (row && (row.matches('[class*="requestRow"]') || !row.querySelector(".octicon-dot-fill"))) {
+          return;
+        }
+        try {
+          const url = new URL(link.getAttribute("href") || "", window.location.origin);
+          if (url.hostname !== "github.com") return;
+          const parts = url.pathname.split("/").filter(Boolean);
+          if (parts.length !== 1) return;
+          const normalized = normalizeGitHubAliasSearchText(parts[0]);
+          if (normalized) {
+            logins.push(normalized);
+          }
+        } catch (error) {
+          // ignore malformed href
+        }
+      });
+    });
+
+    return logins;
+  }
+
   function isGitHubAssigneeAliasSelected(picker, login) {
     const normalizedLogin = normalizeGitHubAliasSearchText(login);
     if (!normalizedLogin) return false;
@@ -3369,8 +3465,17 @@ export function createGitHubHandler(context) {
       return nativeItem.getAttribute("aria-selected") === "true" || nativeItem.getAttribute("aria-checked") === "true";
     }
 
+    const sessionSelections = picker ? githubAssigneePickerSessionSelections.get(picker) : null;
+    if (sessionSelections?.has(normalizedLogin)) {
+      return sessionSelections.get(normalizedLogin) === true;
+    }
+
     if (isGitHubAuthorPicker(picker)) {
       return getGitHubUrlQueryAuthorLogins().includes(normalizedLogin);
+    }
+
+    if (isGitHubReviewerPicker(picker)) {
+      return getGitHubSidebarPendingReviewerLogins().includes(normalizedLogin);
     }
 
     const state = getGitHubAssigneeAliasSelectionState(picker);
@@ -3537,7 +3642,7 @@ export function createGitHubHandler(context) {
 
   function isGitHubAssigneePickerLoading(picker) {
     if (!picker) return false;
-    if (picker.querySelector('[aria-busy="true"]:not(.github-assignee-alias-result), svg[class*="Spinner"], [data-testid*="loading" i]')) {
+    if (picker.querySelector('[aria-busy="true"]:not(.github-assignee-alias-result), [data-component="Spinner"], [class*="SpinnerVisible"], svg[class*="Spinner"], [data-testid*="loading" i]')) {
       return true;
     }
 
@@ -3779,7 +3884,11 @@ export function createGitHubHandler(context) {
       return;
     }
 
-    const pickerLabel = isGitHubAuthorPicker(picker) ? "author" : "assignee";
+    const pickerLabel = isGitHubAuthorPicker(picker)
+      ? "author"
+      : isGitHubReviewerPicker(picker)
+        ? "reviewer"
+        : "assignee";
     item.setAttribute("data-lark-assignee-error", "true");
     item.setAttribute("title", `未找到 GitHub 原生 ${pickerLabel} 结果，无法复用原生选择`);
     console.warn(`[GitHub Handler] 未找到 GitHub 原生 ${pickerLabel} 结果，无法复用原生选择:`, login);
@@ -3814,6 +3923,18 @@ export function createGitHubHandler(context) {
     return cachedNativeClassName
       ? `github-assignee-alias-result ${cachedNativeClassName}`
       : "github-assignee-alias-result prc-ActionList-ActionListItem-So4vC AssigneePickerBase-module__Item__krJon";
+  }
+
+  function getGitHubAliasResultFallbackDescription(match, nativeItem = null, picker = null) {
+    const nativeName = getGitHubAssigneeItemNativeName(nativeItem);
+    if (nativeName) return nativeName;
+
+    if (!isGitHubReviewerPicker(picker)) {
+      const nativeDescription = getGitHubAssigneeItemDescription(nativeItem);
+      if (nativeDescription) return nativeDescription;
+    }
+
+    return match?.login || "";
   }
 
   function createGitHubAssigneeAliasResult(match, nativeItem = null, picker = null) {
@@ -3873,7 +3994,7 @@ export function createGitHubHandler(context) {
 
     const descriptionText = buildGitHubAssigneeAliasDescription(
       match.userInfo,
-      getGitHubAssigneeItemDescription(nativeItem) || match.login
+      getGitHubAliasResultFallbackDescription(match, nativeItem, picker)
     );
     if (descriptionText) {
       const description = document.createElement("span");
@@ -3921,7 +4042,7 @@ export function createGitHubHandler(context) {
 
     const descriptionText = buildGitHubAssigneeAliasDescription(
       match.userInfo,
-      getGitHubAssigneeItemDescription(nativeItem) || match.login
+      getGitHubAliasResultFallbackDescription(match, nativeItem, picker)
     );
     const descriptionWrap = item.querySelector('[data-description-variant="inline"]') || item;
     let descriptionNode = item.querySelector('[data-component="ActionList.Description"]');
@@ -4100,6 +4221,8 @@ export function createGitHubHandler(context) {
     const label = item.querySelector('[data-component="ActionList.Item.Label"]');
     if (!label) return false;
 
+    recordGitHubPickerNativeItemSelection(item);
+
     const picker = item.closest?.('[data-testid="filtered-action-list"]');
     if (picker && !isGitHubSyntheticFilterByUserOption(item)) {
       const nativeClassName = (item.className || "").trim();
@@ -4109,7 +4232,7 @@ export function createGitHubHandler(context) {
     }
 
     const existingAlias = item.querySelector(".github-assignee-alias");
-    const login = getGitHubAssigneeItemText(label).replace(/^@/, "");
+    const login = getGitHubAssigneeItemLogin(item);
     const userInfo = getGitHubUserInfoByLogin(login);
     const aliasText = buildGitHubAssigneeAliasDisplayText(userInfo);
     if (!aliasText) {
@@ -4117,25 +4240,37 @@ export function createGitHubHandler(context) {
       return false;
     }
 
+    const reviewerOption = item.querySelector('[class*="reviewerOption"]:not([class*="reviewerOptionLogin"]):not([class*="reviewerOptionName"])');
+    const reviewerOptionName = item.querySelector('[class*="reviewerOptionName"]');
+    const inlineSubtleName = item.querySelector('[class*="inlineSubtleName"]');
     const description = item.querySelector('[data-component="ActionList.Description"]:not(.github-assignee-alias)');
-    const descriptionText = (description?.textContent || "").trim();
+    const nativeNameText = getGitHubAssigneeItemNativeName(item);
+    const descriptionText = getGitHubAssigneeItemDescription(item);
     const normalizedAliasText = normalizeGitHubAliasSearchText(aliasText);
     if (
       normalizedAliasText &&
-      [login, descriptionText].some(text => normalizeGitHubAliasSearchText(text) === normalizedAliasText)
+      [login, nativeNameText, descriptionText].some(text => normalizeGitHubAliasSearchText(text) === normalizedAliasText)
     ) {
       existingAlias?.remove();
       return false;
     }
 
+    const isReviewerSuggestionItem = Boolean(
+      description && (inlineSubtleName || isGitHubReviewerPicker(picker))
+    );
+    const aliasTarget =
+      reviewerOptionName ||
+      reviewerOption ||
+      inlineSubtleName ||
+      (isReviewerSuggestionItem ? label : (description || label));
+    const isStandaloneReviewerAlias = Boolean(reviewerOption && aliasTarget === reviewerOption);
     const aliasDisplayText = ` (${aliasText})`;
 
     if (existingAlias) {
-      if (description && existingAlias.parentElement !== description) {
-        description.appendChild(existingAlias);
-      } else if (!description && existingAlias.parentElement !== label) {
-        label.appendChild(existingAlias);
+      if (existingAlias.parentElement !== aliasTarget) {
+        aliasTarget.appendChild(existingAlias);
       }
+      existingAlias.toggleAttribute("data-lark-reviewer-standalone-alias", isStandaloneReviewerAlias);
       if (existingAlias.textContent !== aliasDisplayText) {
         existingAlias.textContent = aliasDisplayText;
       }
@@ -4145,13 +4280,9 @@ export function createGitHubHandler(context) {
     const aliasSpan = document.createElement("span");
     aliasSpan.className = "github-assignee-alias";
     aliasSpan.setAttribute("data-lark-assignee-alias", "true");
+    aliasSpan.toggleAttribute("data-lark-reviewer-standalone-alias", isStandaloneReviewerAlias);
     aliasSpan.textContent = aliasDisplayText;
-
-    if (description) {
-      description.appendChild(aliasSpan);
-    } else {
-      label.appendChild(aliasSpan);
-    }
+    aliasTarget.appendChild(aliasSpan);
 
     return true;
   }
@@ -4528,6 +4659,7 @@ export function createGitHubHandler(context) {
       });
       removedPickers.forEach(picker => {
         githubAssigneePendingActivation.delete(picker);
+        githubAssigneePickerSessionSelections.delete(picker);
       });
 
       const shouldScan = mutations.some(isRelevantGitHubAssigneeMutation);
