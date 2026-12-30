@@ -7,10 +7,19 @@
   const SYNC_FILTER_INPUT_EVENT = "lark-linker:sync-filter-input";
   const PENDING_FILTER_VALUE_ATTR = "data-lark-pending-filter-value";
   const SYNCED_FILTER_VALUE_ATTR = "data-lark-synced-filter-value";
-  const ASSIGNEE_PICKER_PATH = "/_ghui/item-pickers/assignees";
+  const ITEM_PICKER_PATHS = new Set([
+    "/_ghui/item-pickers/assignees",
+    "/_ghui/item-pickers/reviewers",
+    "/_ghui/item-pickers/authors",
+  ]);
+  const PAGE_DATA_USER_PICKER_SUFFIXES = [
+    "/page_data/reviewers",
+    "/page_data/assignees",
+  ];
   const LEGACY_ASSIGNEE_MENU_PARTIAL = "issues/sidebar/assignees_menu_content";
   const LEGACY_LIST_ASSIGNEE_MENU_PARTIAL = "issues/filters/assigns_content";
   const LEGACY_AUTHOR_MENU_PARTIAL = "issues/filters/authors_content";
+  const LEGACY_REVIEWER_MENU_PARTIAL = "pull_requests/sidebar/reviewers_menu_content";
   const LEGACY_REVIEWERS_PATH_SUFFIX = "/review-requests";
   const ASSIGNEE_QUERY_PARAMS = ["query", "q", "filter", "text"];
   let aliasEntries = [];
@@ -130,13 +139,18 @@
       (
         partial === LEGACY_ASSIGNEE_MENU_PARTIAL ||
         partial === LEGACY_LIST_ASSIGNEE_MENU_PARTIAL ||
-        partial === LEGACY_AUTHOR_MENU_PARTIAL
+        partial === LEGACY_AUTHOR_MENU_PARTIAL ||
+        partial === LEGACY_REVIEWER_MENU_PARTIAL
       )
     );
   }
 
   function isLegacyReviewerMenuUrl(url) {
     return url.pathname.endsWith(LEGACY_REVIEWERS_PATH_SUFFIX);
+  }
+
+  function isPageDataUserPickerUrl(url) {
+    return PAGE_DATA_USER_PICKER_SUFFIXES.some(suffix => url.pathname.endsWith(suffix));
   }
 
   function rewriteAssigneePickerUrl(rawUrl) {
@@ -149,11 +163,12 @@
         return rawUrl;
       }
 
-      if (url.pathname === ASSIGNEE_PICKER_PATH) {
-        return rewriteAssigneeQueryParam(url, "query") ? url.toString() : rawUrl;
-      }
-
-      if (isLegacyAssigneeMenuUrl(url) || isLegacyReviewerMenuUrl(url)) {
+      if (
+        ITEM_PICKER_PATHS.has(url.pathname) ||
+        isPageDataUserPickerUrl(url) ||
+        isLegacyAssigneeMenuUrl(url) ||
+        isLegacyReviewerMenuUrl(url)
+      ) {
         let didRewrite = false;
         ASSIGNEE_QUERY_PARAMS.forEach(paramName => {
           didRewrite = rewriteAssigneeQueryParam(url, paramName) || didRewrite;

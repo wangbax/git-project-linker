@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "2.5.3",
+  "version": "2.5.4",
   "name": "GitHub Linker",
   "description": "增强 GitHub/GitLab 协作，支持 Org 用户映射、author/assignee/reviewer 搜索和可选项目关联",
   "icons": {
