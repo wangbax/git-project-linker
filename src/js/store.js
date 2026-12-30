@@ -5,8 +5,6 @@ const CONFIG_SCHEMA_VERSION = 2;
 // 缓存配置
 let _GITLAB_LINK_TO_LARK_OPTIONS = null;
 
-export const isDev = process.env.isDev === "1";
-
 function splitConfigList(value) {
   if (Array.isArray(value)) {
     return value.map(item => String(item || "").trim()).filter(Boolean);
@@ -153,14 +151,6 @@ export function normalizeConfig(rawConfig = {}) {
 export const getLarkConfig = async ({ forceRefresh = false } = {}) => {
   if (!forceRefresh && _GITLAB_LINK_TO_LARK_OPTIONS) return _GITLAB_LINK_TO_LARK_OPTIONS;
 
-  if (isDev) {
-    _GITLAB_LINK_TO_LARK_OPTIONS = normalizeConfig({
-      app: process.env.app,
-      domain: process.env.domain,
-    });
-    return _GITLAB_LINK_TO_LARK_OPTIONS;
-  }
-
   const resp = await chrome.storage.sync.get(GITLAB_LINK_TO_LARK);
   if (resp && resp[GITLAB_LINK_TO_LARK]) {
     _GITLAB_LINK_TO_LARK_OPTIONS = normalizeConfig(
@@ -180,7 +170,6 @@ export const getLarkConfigSync = () => {
 export const setLarkConfig = async (value) => {
   _GITLAB_LINK_TO_LARK_OPTIONS = normalizeConfig(value);
   const dataString = JSON.stringify(_GITLAB_LINK_TO_LARK_OPTIONS);
-  if (isDev) return;
   await chrome.storage.sync.set({ [GITLAB_LINK_TO_LARK]: dataString });
 };
 

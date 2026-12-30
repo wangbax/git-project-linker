@@ -326,14 +326,12 @@ test("options page requests optional origins synchronously in user click gesture
 
   try {
     const mod = { exports: {} };
-    const fakeProcess = { env: { isDev: "0" } };
-    new Function("module", "exports", "window", "document", "chrome", "process", optionsBundleCode)(
+    new Function("module", "exports", "window", "document", "chrome", optionsBundleCode)(
       mod,
       mod.exports,
       window,
       document,
-      window.chrome,
-      fakeProcess
+      window.chrome
     );
     document.dispatchEvent(new window.Event("DOMContentLoaded"));
 
