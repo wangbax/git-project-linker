@@ -187,7 +187,7 @@
                   >
                 </div>
                 <p class="text-xs text-gray-500">
-                  多个命名空间用逗号分隔。飞书关联关闭时不会影响 GitHub 核心功能。
+                  多个命名空间用逗号分隔。开启后提交时将按需申请 project.feishu.cn 访问权限。
                 </p>
               </div>
               <div class="relative z-0 w-full mb-5">
@@ -225,7 +225,7 @@
                   >
                 </div>
                 <p class="text-xs text-gray-500">
-                  多个域名用逗号分隔；GitHub 无需填写。
+                  多个域名用逗号分隔（如 gitlab.example.com）；GitHub 无需填写，提交时仅按需申请所填域名权限。
                 </p>
               </div>
 
@@ -249,7 +249,7 @@
                   >
                 </div>
                 <p class="text-xs text-gray-500">
-                  多个域名用逗号分隔。
+                  多个域名用逗号分隔（如 sentry.example.com），提交时仅按需申请所填域名权限。
                 </p>
               </div>
               <div class="relative z-0 w-full mb-5">
@@ -271,6 +271,19 @@
                 </p>
               </div>
             </div>
+          </div>
+          <div
+            class="relative z-0 w-full mb-5 p-3 rounded-lg border border-amber-300 bg-amber-50 text-xs text-amber-800 hidden"
+            id="permission-banner"
+          >
+            <p id="permission-banner-text" class="mb-2 leading-relaxed"></p>
+            <button
+              id="grant-permissions-btn"
+              type="button"
+              class="px-3 py-1.5 text-xs font-medium text-white bg-amber-600 rounded hover:bg-amber-700"
+            >
+              立即授权已配置域名
+            </button>
           </div>
           <div
             class="relative z-0 w-full mb-5 text-sm text-red-600 hidden"

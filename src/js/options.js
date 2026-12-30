@@ -1,11 +1,20 @@
 import { getLarkConfig, setLarkConfig, isDev } from "./store";
+import { MSG_EVENT } from "./event";
+import {
+  formatOriginDisplayList,
+  getDesiredDynamicConfig,
+  getMissingOptionalOrigins,
+  pruneUnusedOptionalOrigins,
+  syncDynamicContentScripts,
+  validateConfiguredDomains,
+} from "./permissions";
 
 function main() {
   if (isDev) {
     document.getElementById("dev-inject").style.display = "block";
     const devInjectBtn = document.getElementById("dev-inject-btn");
     if (devInjectBtn) {
-      devInjectBtn.addEventListener("click", function() {
+      devInjectBtn.addEventListener("click", function () {
         const script = document.createElement("script");
         script.src = "http://localhost:3000/index.js";
         document.body.appendChild(script);
@@ -16,12 +25,16 @@ function main() {
   const errorDom = document.getElementById("error");
   const successDom = document.getElementById("success");
   const loadingDom = document.getElementById("loading");
+  const permissionBannerDom = document.getElementById("permission-banner");
+  const permissionBannerTextDom = document.getElementById("permission-banner-text");
+  const grantPermissionsBtn = document.getElementById("grant-permissions-btn");
   const form = document.getElementById("form");
   const githubOrgsDom = document.getElementById("github-orgs");
   const githubEnabledDom = document.getElementById("github-enabled");
   const larkEnabledDom = document.getElementById("lark-enabled");
   const sentryEnabledDom = document.getElementById("sentry-enabled");
   const organizations = [];
+  let pendingMissingOrigins = [];
 
   document.getElementById("add-github-org").addEventListener("click", () => {
     organizations.push({
@@ -30,6 +43,46 @@ function main() {
     });
     renderOrganizations();
   });
+
+  async function notifyBackgroundScriptSync() {
+    if (typeof chrome === "undefined" || !chrome.runtime?.sendMessage) return;
+    try {
+      await chrome.runtime.sendMessage({ message: MSG_EVENT.SYNC_DYNAMIC_SCRIPTS });
+    } catch (error) {
+      // Service worker will also sync via storage.onChanged / startup.
+    }
+  }
+
+  if (grantPermissionsBtn) {
+    grantPermissionsBtn.addEventListener("click", async () => {
+      hideMessages();
+      if (pendingMissingOrigins.length === 0 || !chrome?.permissions?.request) {
+        return;
+      }
+
+      const originsToRequest = [...pendingMissingOrigins];
+      let granted = false;
+      try {
+        // Must be called synchronously inside the user gesture before any await.
+        granted = await chrome.permissions.request({ origins: originsToRequest });
+      } catch (error) {
+        toggleError(`请求域名权限失败：${error?.message || error}`);
+        return;
+      }
+
+      if (!granted) {
+        toggleError("未授予域名访问权限，对应可选功能暂未生效");
+        return;
+      }
+
+      const currentConfig = await getLarkConfig({ forceRefresh: true });
+      await syncDynamicContentScripts(currentConfig);
+      await notifyBackgroundScriptSync();
+      await refreshPermissionBanner(currentConfig);
+      successDom.textContent = "域名权限已授权生效";
+      successDom.style.display = "block";
+    });
+  }
 
   document
     .getElementById("button")
@@ -43,19 +96,50 @@ function main() {
         return;
       }
 
+      const { requiredOptionalOrigins } = getDesiredDynamicConfig(data);
+      if (requiredOptionalOrigins.length > 0 && typeof chrome !== "undefined" && chrome.permissions?.request) {
+        let granted = false;
+        try {
+          // Must be called synchronously inside the user gesture before any await.
+          granted = await chrome.permissions.request({
+            origins: requiredOptionalOrigins,
+          });
+        } catch (error) {
+          toggleError(`请求域名权限失败：${error?.message || error}`);
+          return;
+        }
+
+        if (!granted) {
+          toggleError("未授予所填域名的访问权限，请允许权限弹窗后再提交，或关闭对应可选功能");
+          return;
+        }
+      }
+
       loadingDom.style.display = "block";
-      await setLarkConfig(data);
-      successDom.style.display = "block";
-      loadingDom.style.display = "none";
+      try {
+        await setLarkConfig(data);
+        await pruneUnusedOptionalOrigins(requiredOptionalOrigins);
+        await syncDynamicContentScripts(data);
+        await notifyBackgroundScriptSync();
+        await refreshPermissionBanner(data);
+        successDom.textContent = "配置成功";
+        successDom.style.display = "block";
+      } catch (error) {
+        toggleError(`保存配置失败：${error?.message || error}`);
+      } finally {
+        loadingDom.style.display = "none";
+      }
     });
 
   function splitList(value) {
-    return Array.from(new Set(
-      String(value || "")
-        .split(",")
-        .map(item => item.trim())
-        .filter(Boolean)
-    ));
+    return Array.from(
+      new Set(
+        String(value || "")
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean)
+      )
+    );
   }
 
   function normalizeDirectoryUrl(value) {
@@ -135,15 +219,17 @@ function main() {
       title.appendChild(actions);
       row.appendChild(title);
 
-      row.appendChild(createTextField(
-        "",
-        "用户目录仓库：https://github.com/<org>/<repo>",
-        organization.directoryUrl,
-        value => {
-          organization.directoryUrl = value;
-          updateOrganizationLogin();
-        }
-      ));
+      row.appendChild(
+        createTextField(
+          "",
+          "用户目录仓库：https://github.com/<org>/<repo>",
+          organization.directoryUrl,
+          (value) => {
+            organization.directoryUrl = value;
+            updateOrganizationLogin();
+          }
+        )
+      );
 
       const organizationLoginDom = document.createElement("p");
       organizationLoginDom.className = "text-xs text-gray-500 mt-1";
@@ -177,7 +263,8 @@ function main() {
     input.type = "text";
     input.value = value || "";
     input.placeholder = placeholder;
-    input.className = "pt-2 pb-2 block w-full px-0 bg-transparent border-0 border-b appearance-none focus:outline-none focus:ring-0 focus:border-black border-gray-300";
+    input.className =
+      "pt-2 pb-2 block w-full px-0 bg-transparent border-0 border-b appearance-none focus:outline-none focus:ring-0 focus:border-black border-gray-300";
     input.addEventListener("input", () => {
       onChange(input.value.trim());
     });
@@ -199,7 +286,7 @@ function main() {
     const prefixes = form.elements.prefixes.value.trim();
     const sentryDomain = form.elements.sentryDomain.value.trim();
     const sentryIssueCreateUrl = form.elements.sentryIssueCreateUrl.value.trim();
-    const normalizedOrganizations = organizations.map(organization => ({
+    const normalizedOrganizations = organizations.map((organization) => ({
       directoryUrl: normalizeDirectoryUrl(organization.directoryUrl),
       enabled: organization.enabled !== false,
     }));
@@ -256,26 +343,64 @@ function main() {
       return "启用飞书关联时，请至少填写一个飞书命名空间";
     }
 
-    if (data.lark.namespaces.some(namespace => !/^[a-zA-Z0-9]+$/.test(namespace))) {
+    if (data.lark.namespaces.some((namespace) => !/^[a-zA-Z0-9]+$/.test(namespace))) {
       return "飞书命名空间格式不正确，请使用字母和数字";
     }
 
-    if (data.lark.prefixes.some(prefix => !/^[a-zA-Z0-9]+$/.test(prefix))) {
+    if (data.lark.prefixes.some((prefix) => !/^[a-zA-Z0-9]+$/.test(prefix))) {
       return "项目编号前缀格式不正确，请使用字母和数字";
+    }
+
+    if (data.gitlab.domains.length > 0) {
+      const gitlabDomainError = validateConfiguredDomains(data.gitlab.domains, "GitLab 域名");
+      if (gitlabDomainError) return gitlabDomainError;
     }
 
     if (data.sentry.enabled && (!data.sentry.domains.length || !data.sentry.issueCreateUrl)) {
       return "启用 Sentry 时，请填写域名和 Issue 创建地址";
     }
 
+    if (data.sentry.enabled || data.sentry.domains.length > 0) {
+      const sentryDomainError = validateConfiguredDomains(data.sentry.domains, "Sentry 域名");
+      if (sentryDomainError) return sentryDomainError;
+    }
+
     return "";
+  }
+
+  function expandMoreSettings() {
+    const content = document.getElementById("more-settings-content");
+    const arrow = document.getElementById("more-settings-arrow");
+    if (content && !content.classList.contains("expanded")) {
+      content.classList.add("expanded");
+      arrow?.classList.remove("collapsed");
+    }
+  }
+
+  async function refreshPermissionBanner(config) {
+    if (!permissionBannerDom || !permissionBannerTextDom) return;
+
+    const missing = await getMissingOptionalOrigins(config);
+    pendingMissingOrigins = missing;
+
+    if (missing.length === 0) {
+      permissionBannerDom.style.display = "none";
+      permissionBannerDom.classList.add("hidden");
+      return;
+    }
+
+    const hostList = formatOriginDisplayList(missing).join("、");
+    permissionBannerTextDom.textContent = `检测到“更多设置”中已配置的域名尚未授权（${hostList}）。插件现默认仅访问 github.com，请点击下方按钮按需授权上述域名。`;
+    permissionBannerDom.classList.remove("hidden");
+    permissionBannerDom.style.display = "block";
+    expandMoreSettings();
   }
 
   function toCommaSeparated(value) {
     return Array.isArray(value) ? value.join(",") : String(value || "");
   }
 
-  function updateFormData(config) {
+  async function updateFormData(config) {
     const normalizedConfig = config || {};
     const github = normalizedConfig.github || {};
     const gitlab = normalizedConfig.gitlab || {};
@@ -295,13 +420,14 @@ function main() {
       sentry.issueCreateUrl || normalizedConfig.sentryIssueCreateUrl || "";
 
     organizations.splice(0, organizations.length);
-    (github.organizations || []).forEach(organization => {
+    (github.organizations || []).forEach((organization) => {
       organizations.push({
         directoryUrl: organization.directoryUrl || "",
         enabled: organization.enabled !== false,
       });
     });
     renderOrganizations();
+    await refreshPermissionBanner(normalizedConfig);
   }
 
   function hideMessages() {
@@ -322,7 +448,7 @@ function main() {
     const content = document.getElementById("more-settings-content");
     const arrow = document.getElementById("more-settings-arrow");
 
-    header.addEventListener("click", function() {
+    header.addEventListener("click", function () {
       const expanded = content.classList.toggle("expanded");
       arrow.classList.toggle("collapsed", !expanded);
     });

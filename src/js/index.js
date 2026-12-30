@@ -29,8 +29,10 @@ main();
 
 async function main() {
   if (!(await checkCondition())) return;
+  if (window.__GITHUB_LINKER_CORE_ACTIVE__) return;
+  window.__GITHUB_LINKER_CORE_ACTIVE__ = true;
 
-  const isGitHub = window.location.host.includes('github.com');
+  const isGitHub = window.location.hostname === 'github.com';
   const isGitHubPullRequestPage = isGitHub && /^\/[^/]+\/[^/]+\/pull\/\d+(?:\/|$)/.test(window.location.pathname);
 
   // ==================== 全局状态 ====================
@@ -51,8 +53,8 @@ async function main() {
   // 记录每个 tid 的实际类型
   const tidTypeMap = new Map();
 
-  // 检测当前平台
-  const isGitLab = window.location.host.includes('gitlab');
+  // 检测当前平台（checkCondition 通过且非 GitHub 即为已配置的 GitLab 域名）
+  const isGitLab = !isGitHub;
   const ignoredGitHubDynamicSelector = [
     '#partial-pull-merging',
     '.branch-action',

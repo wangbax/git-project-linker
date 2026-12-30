@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "version": "2.5.4",
+  "version": "2.5.5",
   "name": "GitHub Linker",
   "description": "增强 GitHub/GitLab 协作，支持 Org 用户映射、author/assignee/reviewer 搜索和可选项目关联",
   "icons": {
@@ -8,24 +8,21 @@
     "48": "icon.png",
     "128": "icon.png"
   },
-  "permissions": ["storage"],
+  "permissions": ["storage", "scripting"],
+  "optional_host_permissions": ["https://*/*", "http://*/*"],
   "background": {
     "service_worker": "background.js"
   },
   "content_scripts": [
     {
-      "matches": ["*://github.com/*"],
+      "matches": ["https://github.com/*"],
       "js": ["github-assignee-fetch-patch.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
-      "matches": ["*://*/*"],
+      "matches": ["https://github.com/*"],
       "js": ["index.js"]
-    },
-    {
-      "matches": ["*://*/*"],
-      "js": ["sentry.js"]
     }
   ],
   "options_page": "options.html"

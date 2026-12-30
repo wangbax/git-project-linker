@@ -115,11 +115,11 @@ npm run build
 
 ### 更多设置
 
-默认折叠，包含可选能力：
+默认折叠，包含可选能力（插件默认仅申请 `https://github.com/*` 权限；启用以下可选能力并提交保存时，才会按需申请对应域名的访问授权）：
 
-- **飞书项目关联**：默认关闭。开启后可配置飞书命名空间、项目编号前缀和项目链接跳转
-- **GitLab 域名**：用于匹配自建 GitLab 域名，多个域名用逗号分隔
-- **Sentry 工单关联**：配置 Sentry 域名和后端 API 地址后启用
+- **飞书项目关联**：默认关闭。开启后可配置飞书命名空间、项目编号前缀和项目链接跳转（保存时按需申请 `project.feishu.cn` 访问权限）
+- **GitLab 域名**：用于匹配自建 GitLab 域名，多个域名用逗号分隔（保存时按需申请所填域名权限并动态注册脚本）
+- **Sentry 工单关联**：配置 Sentry 域名和后端 API 地址后启用（保存时按需申请所填 Sentry 域名权限并动态注册脚本）
 
 飞书关联关闭时，GitHub Org、用户映射和 author/assignee/reviewer 搜索增强仍然可用。
 
@@ -309,7 +309,7 @@ chrome.storage.local.remove(['LARK_PROJECT_TYPE_CACHE', 'GITHUB_USER_ALIAS_CACHE
 
 #### 回归检查
 
-运行 `npm test` 检查网络失败恢复、缓存保护、卡片重建、插件干扰、Org 切换及 Author/Assignee/Reviewer 筛选交互；运行 `npm run build` 构建可本地加载的 `dist` 目录。
+运行 `npm test` 检查网络失败恢复、缓存保护、卡片重建、插件干扰、Org 切换、Author/Assignee/Reviewer 筛选交互及按需动态权限注册；运行 `npm run build` 构建可本地加载的 `dist` 目录。
 
 ## 更新日志
 
