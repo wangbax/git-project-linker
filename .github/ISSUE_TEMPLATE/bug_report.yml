@@ -1,0 +1,71 @@
+name: 🐛 Bug 反馈
+description: 反馈扩展在 GitHub、GitLab、Sentry 或配置授权中的功能异常与样式问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈问题！粘贴截图、链接或日志前，请留意对企业内网私有域名、账号凭证或未公开业务信息做必要的脱敏处理。
+
+  - type: dropdown
+    id: scope
+    attributes:
+      label: 出现问题的模块或页面
+      options:
+        - GitHub — Hovercard 成员中文名补全
+        - GitHub — Author / Assignee / Reviewer 筛选与别名搜索
+        - GitHub / GitLab — 飞书项目编号链接转换与悬浮卡片
+        - Sentry — 飞书工单关联与一键建单
+        - 扩展配置页 / 按需域名权限授权
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题现象与预期行为
+      description: 请描述实际发生了什么、原本期望的行为是什么（可直接粘贴截图）。
+      placeholder: |
+        实际现象：
+        预期行为：
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: 复现步骤
+      description: 请提供可复现该问题的操作步骤或页面特征（如 GitHub 新版 React 弹窗、Turbo 跳转后等）。
+      placeholder: |
+        1. 打开 ...
+        2. 点击 ...
+        3. 观察到 ...
+    validations:
+      required: true
+
+  - type: input
+    id: extension_version
+    attributes:
+      label: 扩展版本与安装方式
+      description: 可在 chrome://extensions 页面查看当前版本号。
+      placeholder: 例如：v2.5.5（Chrome 应用商店）或 main 本地 dist
+    validations:
+      required: true
+
+  - type: input
+    id: browser_env
+    attributes:
+      label: 浏览器与系统环境
+      placeholder: 例如：Chrome 144 / macOS 15.4
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 控制台报错或补充信息
+      description: 可选：粘贴页面 DevTools Console 或扩展 Service Worker 中的相关报错日志。
+    validations:
+      required: false
