@@ -63,9 +63,9 @@ description: 项目发布工作流。当用户说“发布”“发版”“rele
 9. 创建 GitHub Release：
    - 使用 `gh release create vX.Y.Z` 创建 release。
    - 从 `gh release list` 参考历史 release 标题风格，例如 `✨ vX.Y.Z - ...` 或 `🐛 vX.Y.Z - ...`。
-   - Release 正文必须包含本次发布涉及的合并 PR 列表；每条至少包含 PR 标题、PR 编号和 PR 作者的 `@login`，并链接到对应 PR。
-   - 合并 PR 列表统一使用“PR 标题 → PR 编号链接 → 作者链接”的顺序，便于先读懂改动再回溯来源：
-     - `- feat: ✨ PR 标题 [#123](https://github.com/owner/repo/pull/123) [**@author**](https://github.com/author)`
+   - Release 正文必须包含本次发布涉及的合并 PR 列表；每条至少包含 PR 标题、PR 编号链接和直接 `@login` 提及作者（不要将 `@login` 包装成 Markdown 链接，直接 `@author` 即可触发 GitHub 原生用户提及与贡献者卡片）。
+   - 合并 PR 列表统一使用“PR 标题 → PR 编号链接 → 直接 `@author`”的顺序，便于先读懂改动再回溯来源：
+     - `- feat: ✨ PR 标题 [#123](https://github.com/owner/repo/pull/123) @author`
    - 如果本次发布没有合并 PR，正文中明确写出“本次发布无新增 PR”。
    - 如果 `.github/workflows/release.yml` 会在 release 创建时上传产物，除非历史显示需要本地上传，否则让 workflow 自动附加构建产物。
    - 验证 release 已创建，并检查 release workflow 状态。
