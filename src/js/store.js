@@ -1,5 +1,5 @@
 // 配置存储 key
-const GITLAB_LINK_TO_LARK = "GITLAB_LINK_TO_LARK";
+export const GITLAB_LINK_TO_LARK = "GITLAB_LINK_TO_LARK";
 const CONFIG_SCHEMA_VERSION = 2;
 
 // 缓存配置
@@ -150,8 +150,8 @@ export function normalizeConfig(rawConfig = {}) {
 }
 
 // 获取配置
-export const getLarkConfig = async () => {
-  if (_GITLAB_LINK_TO_LARK_OPTIONS) return _GITLAB_LINK_TO_LARK_OPTIONS;
+export const getLarkConfig = async ({ forceRefresh = false } = {}) => {
+  if (!forceRefresh && _GITLAB_LINK_TO_LARK_OPTIONS) return _GITLAB_LINK_TO_LARK_OPTIONS;
 
   if (isDev) {
     _GITLAB_LINK_TO_LARK_OPTIONS = normalizeConfig({

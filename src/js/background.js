@@ -1,11 +1,18 @@
 import { MSG_EVENT } from "./event";
+import { GITLAB_LINK_TO_LARK, getLarkConfig } from "./store";
+import { getMissingOptionalOrigins, syncDynamicContentScripts } from "./permissions";
 import { LARK_DOMAIN_HOST } from "./utils";
 
 main();
 
+async function refreshAndSyncDynamicScripts() {
+  const config = await getLarkConfig({ forceRefresh: true });
+  return syncDynamicContentScripts(config);
+}
+
 async function main() {
   chrome.runtime.onMessage.addListener(function (e, sender, sendResponse) {
-    const { message, data } = e;
+    const { message, data } = e || {};
     const tabId = sender.tab?.id;
     switch (message) {
       case MSG_EVENT.INIT:
@@ -25,6 +32,11 @@ async function main() {
           });
         });
         break;
+      case MSG_EVENT.SYNC_DYNAMIC_SCRIPTS:
+        refreshAndSyncDynamicScripts()
+          .then((result) => sendResponse({ ok: true, result }))
+          .catch((error) => sendResponse({ ok: false, error: error?.message || String(error) }));
+        return true;
     }
   });
 }
@@ -286,20 +298,28 @@ async function getLarkProjectInfo({ tid, app }) {
   }
 
   let url = `${LARK_DOMAIN_HOST}/${validApp}/${type}/detail/${id}`;
-  const res = await fetch(url);
-  const text = await res.text();
   let info = { tid, app: validApp, actualType: type };
-  const detailInfo = getLarkProjectInfoByDetail(text, type, id);
-  if (detailInfo.data) {
-    info = {
+  try {
+    const res = await fetch(url);
+    const text = await res.text();
+    const detailInfo = getLarkProjectInfoByDetail(text, type, id);
+    if (detailInfo.data) {
+      info = {
+        ...info,
+        ...detailInfo.data,
+      };
+    } else {
+      const prefetchListInfo = getLarkProjectInfoByPrefetchList(text);
+      info = {
+        ...info,
+        ...prefetchListInfo.data,
+      };
+    }
+  } catch (e) {
+    return {
       ...info,
-      ...detailInfo.data,
-    };
-  } else {
-    const prefetchListInfo = getLarkProjectInfoByPrefetchList(text);
-    info = {
-      ...info,
-      ...prefetchListInfo.data,
+      error: true,
+      data: null,
     };
   }
   return info;
@@ -396,9 +416,42 @@ async function detectProjectType(app, id, tid) {
   return "story";
 }
 
-chrome.runtime.onInstalled.addListener((details) => {
+chrome.runtime.onInstalled.addListener(async (details) => {
+  const config = await getLarkConfig({ forceRefresh: true });
+  await syncDynamicContentScripts(config);
+
   if (details.reason === "install") {
-    // 打开选项页
     chrome.runtime.openOptionsPage();
+  } else if (details.reason === "update") {
+    const missing = await getMissingOptionalOrigins(config);
+    if (missing.length > 0) {
+      chrome.runtime.openOptionsPage();
+    }
   }
 });
+
+if (chrome.runtime?.onStartup) {
+  chrome.runtime.onStartup.addListener(() => {
+    refreshAndSyncDynamicScripts().catch(() => {});
+  });
+}
+
+if (chrome.storage?.onChanged) {
+  chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === "sync" && changes[GITLAB_LINK_TO_LARK]) {
+      refreshAndSyncDynamicScripts().catch(() => {});
+    }
+  });
+}
+
+if (chrome.permissions?.onAdded) {
+  chrome.permissions.onAdded.addListener(() => {
+    refreshAndSyncDynamicScripts().catch(() => {});
+  });
+}
+
+if (chrome.permissions?.onRemoved) {
+  chrome.permissions.onRemoved.addListener(() => {
+    refreshAndSyncDynamicScripts().catch(() => {});
+  });
+}

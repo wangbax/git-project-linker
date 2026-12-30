@@ -11,6 +11,10 @@ async function main() {
   if (!checkSentryCondition()) {
     return;
   }
+  if (window.__GITHUB_LINKER_SENTRY_ACTIVE__) {
+    return;
+  }
+  window.__GITHUB_LINKER_SENTRY_ACTIVE__ = true;
   
   // 初始化样式
   initStyles();
